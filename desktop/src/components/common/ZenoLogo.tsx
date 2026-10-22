@@ -10,8 +10,8 @@ export interface ZenoLogoProps {
 
 /**
  * Zeno Official Logo Component
- * Geometric 'Z' formed from 3 connected P2P nodes interlocking with code-brackets < >.
- * Supports Brand colors (Oxide Orange & Relay Cyan), Monochrome, and optional Squircle Frame.
+ * Authentic geometric Z architecture with Oxide Orange hook & Relay Cyan triangle.
+ * Supports Brand dual-tone, Monochrome, and optional Warm-White Squircle Plate.
  */
 export const ZenoLogo: React.FC<ZenoLogoProps> = ({
   size = 32,
@@ -20,7 +20,6 @@ export const ZenoLogo: React.FC<ZenoLogoProps> = ({
   withText = false,
   colorMode = 'brand',
 }) => {
-  // Color configuration
   const oxideColor = colorMode === 'monochrome' ? 'currentColor' : 'var(--accent-oxide, #F97316)';
   const relayColor = colorMode === 'monochrome' ? 'currentColor' : 'var(--accent-relay, #38BDF8)';
   const strokeColor = colorMode === 'monochrome' 
@@ -31,10 +30,13 @@ export const ZenoLogo: React.FC<ZenoLogoProps> = ({
         ? 'var(--accent-relay, #38BDF8)' 
         : 'var(--text-primary, #F4F4F6)';
 
+  const primaryFill = colorMode === 'brand' ? oxideColor : colorMode === 'relay' ? relayColor : strokeColor;
+  const secondaryFill = colorMode === 'brand' ? relayColor : colorMode === 'oxide' ? oxideColor : strokeColor;
+
   return (
     <div 
       className={`zeno-logo-container ${className}`} 
-      style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', verticalAlign: 'middle' }}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', verticalAlign: 'middle' }}
     >
       <svg
         viewBox="0 0 100 100"
@@ -45,65 +47,67 @@ export const ZenoLogo: React.FC<ZenoLogoProps> = ({
         style={{ flexShrink: 0 }}
       >
         <defs>
-          <linearGradient id="zenoZGrad" x1="28%" y1="28%" x2="72%" y2="72%">
+          <linearGradient id="zenoWarmPlateGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#FFFFFF" />
+            <stop offset="100%" stopColor="#F2EDE4" />
+          </linearGradient>
+          <linearGradient id="zenoZHookGrad" x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor={oxideColor} />
-            <stop offset="50%" stopColor={strokeColor} />
-            <stop offset="100%" stopColor={relayColor} />
+            <stop offset="100%" stopColor="#FB923C" />
           </linearGradient>
         </defs>
 
-        {/* Optional Squircle Frame */}
-        {withFrame && (
-          <rect
-            x="4"
-            y="4"
-            width="92"
-            height="92"
-            rx="22"
-            ry="22"
-            fill="var(--bg-elevated, rgba(31, 31, 41, 0.5))"
-            stroke={colorMode === 'brand' ? 'var(--border-island, #262633)' : strokeColor}
-            strokeWidth="2.5"
-          />
+        {withFrame ? (
+          <>
+            {/* Warm white squircle plate */}
+            <rect
+              x="2"
+              y="2"
+              width="96"
+              height="96"
+              rx="24"
+              ry="24"
+              fill="url(#zenoWarmPlateGrad)"
+              stroke="#DFD7C7"
+              strokeWidth="1.8"
+            />
+            {/* Inner dark island badge */}
+            <rect
+              x="7"
+              y="7"
+              width="86"
+              height="86"
+              rx="20"
+              ry="20"
+              fill="var(--bg-elevated, #121217)"
+              stroke="var(--border-island, #262633)"
+              strokeWidth="2.2"
+            />
+            {/* Centered geometric mark inside framed badge */}
+            <g transform="translate(23, 23) scale(0.54)">
+              <path
+                d="M 0 57.86 L 0 0 L 99.93 0 L 99.93 14.96 L 20.6 99.91 L 0.51 99.91 L 77.88 14.42 L 15.22 14.42 L 15.22 43.64 Z"
+                fill={colorMode === 'brand' ? 'url(#zenoZHookGrad)' : primaryFill}
+              />
+              <path
+                d="M 100 49.51 L 100 100 L 49.51 100 Z"
+                fill={secondaryFill}
+              />
+            </g>
+          </>
+        ) : (
+          /* Clean standalone mark with slight margin */
+          <g transform="translate(6, 6) scale(0.88)">
+            <path
+              d="M 0 57.86 L 0 0 L 99.93 0 L 99.93 14.96 L 20.6 99.91 L 0.51 99.91 L 77.88 14.42 L 15.22 14.42 L 15.22 43.64 Z"
+              fill={colorMode === 'brand' ? 'url(#zenoZHookGrad)' : primaryFill}
+            />
+            <path
+              d="M 100 49.51 L 100 100 L 49.51 100 Z"
+              fill={secondaryFill}
+            />
+          </g>
         )}
-
-        {/* Left Code Bracket: < */}
-        <path
-          d="M 37 33 L 24 42 L 37 51"
-          stroke={oxideColor}
-          strokeWidth="3.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-
-        {/* Right Code Bracket: > */}
-        <path
-          d="M 63 49 L 76 58 L 63 67"
-          stroke={relayColor}
-          strokeWidth="3.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-
-        {/* Geometric 'Z' Main Track */}
-        <path
-          d="M 32 28 L 68 28 L 32 72 L 68 72"
-          stroke="url(#zenoZGrad)"
-          strokeWidth="3.6"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-
-        {/* 3 Connected P2P Nodes */}
-        {/* Node 1: Top-Left (Oxide) */}
-        <circle cx="32" cy="28" r="4.2" fill={oxideColor} />
-        
-        {/* Node 2: Center Diagonal Intersection (Relay/Core) */}
-        <circle cx="50" cy="50" r="4.8" fill={relayColor} />
-        <circle cx="50" cy="50" r="2.2" fill="var(--bg-canvas, #08080B)" />
-
-        {/* Node 3: Bottom-Right (Relay) */}
-        <circle cx="68" cy="72" r="4.2" fill={relayColor} />
       </svg>
 
       {withText && (
