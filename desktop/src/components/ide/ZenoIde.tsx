@@ -1,12 +1,24 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { Icon } from "@iconify/react";
-import Editor from "@monaco-editor/react";
-import { IdeFile, SystemCompilersStatus, IdeWorkspaceGitStatus, IdeGitFileChange } from "../../types";
-import { getSystemCompilers } from "../../services/ideBackendService";
+import Editor, { DiffEditor } from "@monaco-editor/react";
+import { IdeFile, SystemCompilersStatus, IdeWorkspaceGitStatus, IdeGitFileChange, IdeGitCommit } from "../../types";
+import {
+  getSystemCompilers,
+  getWorkspaceGitDiff,
+  getWorkspaceGitLog,
+  getWorkspaceGitBranches,
+  checkoutWorkspaceGitBranch,
+  pullWorkspaceGit,
+  pushWorkspaceGit,
+  fetchWorkspaceGit,
+  stashWorkspaceGit,
+  initWorkspaceGit
+} from "../../services/ideBackendService";
 import { GfmChatRenderer } from "../chat/GfmChatRenderer";
 import {
   registerZenoMonacoThemes,
   getZenoMonacoTheme,
+  detectLanguageFromFilename,
   ZenoEditorSettings,
   DEFAULT_EDITOR_SETTINGS
 } from "../../utils/monacoThemes";
@@ -110,9 +122,24 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
   const [stagedFiles, setStagedFiles] = useState<string[]>([]);
   const [isStagedCollapsed, setIsStagedCollapsed] = useState<boolean>(false);
   const [isChangesCollapsed, setIsChangesCollapsed] = useState<boolean>(false);
+  const [isCommitsCollapsed, setIsCommitsCollapsed] = useState<boolean>(false);
   const [syncStatus, setSyncStatus] = useState<{ ahead: number; behind: number }>({ ahead: 0, behind: 0 });
+  const [isGitBusy, setIsGitBusy] = useState<boolean>(false);
+  const [gitCommits, setGitCommits] = useState<IdeGitCommit[]>([]);
+  const [gitBranches, setGitBranches] = useState<string[]>([]);
+  const [isBranchMenuOpen, setIsBranchMenuOpen] = useState<boolean>(false);
+  const [newBranchName, setNewBranchName] = useState<string>("");
+  const [activeDiffFile, setActiveDiffFile] = useState<{
+    path: string;
+    staged: boolean;
+    original: string;
+    modified: string;
+    language: string;
+  } | null>(null);
+  const [diffSideBySide, setDiffSideBySide] = useState<boolean>(true);
 
-  const activeBranch = ideGitStatus?.isRepo ? (ideGitStatus.branch || "main") : "main";
+  const isGitRepo = ideGitStatus?.isRepo ?? false;
+  const activeBranch = isGitRepo ? (ideGitStatus?.branch || "main") : "main";
   const effectiveAhead = ideGitStatus?.ahead ?? syncStatus.ahead;
   const effectiveBehind = ideGitStatus?.behind ?? syncStatus.behind;
 
@@ -135,6 +162,169 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
   }, [ideGitStatus, ideGitChanges, stagedFiles]);
 
   const totalChangesCount = stagedList.length + unstagedList.length;
+
+  // Map normalized relative file paths -> Git status for File Explorer badges
+  const gitStatusMap = useMemo(() => {
+    const map = new Map<string, { status: string; isStaged: boolean }>();
+    for (const item of unstagedList) {
+      map.set(item.path.replace(/\\/g, "/"), { status: item.status, isStaged: false });
+    }
+    for (const item of stagedList) {
+      map.set(item.path.replace(/\\/g, "/"), { status: item.status, isStaged: true });
+    }
+    return map;
+  }, [stagedList, unstagedList]);
+
+  const getRelativeGitPath = useCallback(
+    (fullOrRelPath: string): string => {
+      const norm = fullOrRelPath.replace(/\\/g, "/");
+      if (!ideWorkspacePath) return norm;
+      const rootNorm = ideWorkspacePath.replace(/\\/g, "/").replace(/\/$/, "");
+      if (norm.toLowerCase().startsWith(rootNorm.toLowerCase() + "/")) {
+        return norm.slice(rootNorm.length + 1);
+      }
+      return norm;
+    },
+    [ideWorkspacePath]
+  );
+
+  const loadGitMetadata = useCallback(async () => {
+    if (!ideWorkspacePath || !isGitRepo) {
+      setGitCommits([]);
+      setGitBranches([]);
+      return;
+    }
+    try {
+      const [commitsRes, branchesRes] = await Promise.all([
+        getWorkspaceGitLog(ideWorkspacePath, 18),
+        getWorkspaceGitBranches(ideWorkspacePath)
+      ]);
+      setGitCommits(commitsRes);
+      setGitBranches(branchesRes.branches);
+    } catch {
+      // Ignore metadata errors on empty repos
+    }
+  }, [ideWorkspacePath, isGitRepo]);
+
+  useEffect(() => {
+    loadGitMetadata();
+  }, [loadGitMetadata, ideGitStatus]);
+
+  // Auto-refresh Git status on window focus for fluid sync with external terminal/tools
+  useEffect(() => {
+    const onFocus = () => {
+      if (ideWorkspacePath && onRefreshGitStatus) {
+        onRefreshGitStatus();
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [ideWorkspacePath, onRefreshGitStatus]);
+
+  const openGitDiffForFile = useCallback(
+    async (relPath: string, staged: boolean = false) => {
+      if (!ideWorkspacePath) {
+        handleIdeFileSelect(relPath);
+        return;
+      }
+      setIsGitBusy(true);
+      try {
+        const cleanRel = getRelativeGitPath(relPath);
+        const diff = await getWorkspaceGitDiff(ideWorkspacePath, cleanRel, staged);
+        const lang = detectLanguageFromFilename(cleanRel) || "plaintext";
+        setActiveDiffFile({
+          path: cleanRel,
+          staged,
+          original: diff.original,
+          modified: diff.modified,
+          language: lang
+        });
+      } catch (e: any) {
+        showToast(`Diff konnte nicht geladen werden: ${e?.message || e}`);
+      } finally {
+        setIsGitBusy(false);
+      }
+    },
+    [ideWorkspacePath, getRelativeGitPath, handleIdeFileSelect, showToast]
+  );
+
+  const runGitAction = async (fn: () => Promise<any>, successMsg?: string) => {
+    if (isGitBusy) return;
+    setIsGitBusy(true);
+    try {
+      await fn();
+      if (successMsg) showToast(successMsg);
+      onRefreshGitStatus?.();
+      await loadGitMetadata();
+    } catch (e: any) {
+      showToast(`Git-Fehler: ${e?.message || e}`);
+    } finally {
+      setIsGitBusy(false);
+    }
+  };
+
+  const handleSwitchBranch = async (branch: string) => {
+    if (!ideWorkspacePath || branch === activeBranch) {
+      setIsBranchMenuOpen(false);
+      return;
+    }
+    setIsBranchMenuOpen(false);
+    await runGitAction(async () => {
+      await checkoutWorkspaceGitBranch(ideWorkspacePath, branch, false);
+      setActiveDiffFile(null);
+      onRefreshWorkspace();
+    }, `Branch gewechselt zu "${branch}" 🌿`);
+  };
+
+  const handleCreateBranch = async () => {
+    const trimmed = newBranchName.trim();
+    if (!ideWorkspacePath || !trimmed) return;
+    setIsBranchMenuOpen(false);
+    setNewBranchName("");
+    await runGitAction(async () => {
+      await checkoutWorkspaceGitBranch(ideWorkspacePath, trimmed, true);
+      setActiveDiffFile(null);
+    }, `Neuer Branch "${trimmed}" erstellt & ausgecheckt 🌿`);
+  };
+
+  const handleGitPull = () => {
+    if (!ideWorkspacePath) return;
+    runGitAction(async () => {
+      const out = await pullWorkspaceGit(ideWorkspacePath);
+      onRefreshWorkspace();
+      if (out) showToast(`Pull: ${out.split("\n")[0]}`);
+    }, "Git Pull abgeschlossen ↓");
+  };
+
+  const handleGitPush = () => {
+    if (!ideWorkspacePath) return;
+    runGitAction(async () => {
+      await pushWorkspaceGit(ideWorkspacePath);
+    }, "Git Push abgeschlossen ↑");
+  };
+
+  const handleGitFetch = () => {
+    if (!ideWorkspacePath) return;
+    runGitAction(async () => {
+      await fetchWorkspaceGit(ideWorkspacePath);
+    }, "Git Fetch abgeschlossen ✓");
+  };
+
+  const handleGitStash = (action: "push" | "pop") => {
+    if (!ideWorkspacePath) return;
+    runGitAction(async () => {
+      await stashWorkspaceGit(ideWorkspacePath, action);
+      setActiveDiffFile(null);
+      onRefreshWorkspace();
+    }, action === "pop" ? "Stash wiederhergestellt (pop) ✓" : "Änderungen gestasht ✓");
+  };
+
+  const handleGitInit = () => {
+    if (!ideWorkspacePath) return;
+    runGitAction(async () => {
+      await initWorkspaceGit(ideWorkspacePath);
+    }, "Git-Repository initialisiert ✓");
+  };
 
   const handleStageFile = (filePath: string) => {
     if (onStageGitFile) {
@@ -171,6 +361,7 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
   const handleDiscardFile = (filePath: string, isUntracked: boolean = false) => {
     if (onDiscardGitFile) {
       onDiscardGitFile(filePath, isUntracked);
+      if (activeDiffFile?.path === filePath) setActiveDiffFile(null);
     } else {
       const fileName = filePath.replace(/\\/g, "/").split("/").pop() || filePath;
       if (window.confirm(`Möchtest du alle Änderungen an "${fileName}" verwerfen?`)) {
@@ -188,6 +379,7 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
           onDiscardGitFile(f.path, f.status === "U" || f.status === "??");
         }
       });
+      setActiveDiffFile(null);
       if (!onDiscardGitFile) {
         setStagedFiles([]);
         showToast("Alle Änderungen verworfen.");
@@ -200,6 +392,7 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
       showToast("Bitte gib eine Commit-Nachricht ein.");
       return;
     }
+    setActiveDiffFile(null);
     handleIdeGitCommit();
   };
 
@@ -215,6 +408,7 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
   const handleRefreshGitStatus = () => {
     if (onRefreshGitStatus) {
       onRefreshGitStatus();
+      loadGitMetadata();
     } else {
       showToast("Git-Status aktualisiert ✓");
     }
@@ -542,6 +736,15 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
                       const isFolder = node.isFolder;
                       const isExpanded = expandedFolders[node.path] ?? false;
                       const isActive = node.path === ideActiveFilePath;
+                      const relGitPath = !isFolder ? getRelativeGitPath(node.path) : "";
+                      const gitMeta = !isFolder ? gitStatusMap.get(relGitPath) : undefined;
+                      const gitBadgeColor = gitMeta
+                        ? gitMeta.status === "U" || gitMeta.status === "A"
+                          ? "#10B981"
+                          : gitMeta.status === "D"
+                          ? "#EF4444"
+                          : "#F59E0B"
+                        : undefined;
 
                       return (
                         <React.Fragment key={node.path}>
@@ -551,6 +754,7 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
                               if (isFolder) {
                                 toggleFolder(node.path);
                               } else {
+                                setActiveDiffFile(null);
                                 handleIdeFileSelect(node.path);
                               }
                             }}
@@ -563,7 +767,7 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
                               fontSize: "12px",
                               cursor: "pointer",
                               backgroundColor: isActive ? "rgba(53, 116, 240, 0.16)" : "transparent",
-                              color: isActive ? "var(--text-primary)" : "var(--text-secondary)",
+                              color: gitBadgeColor || (isActive ? "var(--text-primary)" : "var(--text-secondary)"),
                               userSelect: "none"
                             }}
                           >
@@ -587,6 +791,27 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
                             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
                               {node.name}
                             </span>
+                            {gitMeta && (
+                              <span
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openGitDiffForFile(relGitPath, gitMeta.isStaged);
+                                }}
+                                title={`Git: ${gitMeta.status} (${gitMeta.isStaged ? "Staged" : "Unstaged"}) — Klick für Diff`}
+                                style={{
+                                  fontSize: "10px",
+                                  fontWeight: 700,
+                                  fontFamily: "var(--font-mono)",
+                                  color: gitBadgeColor,
+                                  padding: "0 4px",
+                                  borderRadius: "4px",
+                                  backgroundColor: `${gitBadgeColor}1A`,
+                                  flexShrink: 0
+                                }}
+                              >
+                                {gitMeta.status}
+                              </span>
+                            )}
                             {!isFolder && onDeleteFile && (
                               <button
                                 onClick={(e) => {
@@ -615,289 +840,582 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
             </div>
           )}
 
-          {/* TAB 2: GIT SOURCE CONTROL (VS CODE STYLE) */}
+          {/* TAB 2: GIT SOURCE CONTROL (DEEP IDE INTEGRATION) */}
           {ideSidebarTab === "git" && (
-            <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", backgroundColor: "var(--bg-secondary)" }}>
-              {/* 1. Header with Branch & Action Toolbar */}
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 12px 8px 12px", borderBottom: "1px solid var(--border-color)", flexShrink: 0 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                  <span style={{ fontSize: "11px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.5px", color: "var(--text-primary)" }}>
-                    Source Control
+            <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", backgroundColor: "var(--bg-secondary)", position: "relative" }}>
+              {/* 1. Header with Interactive Branch Switcher & Action Toolbar */}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 10px 8px 12px", borderBottom: "1px solid var(--border-color)", flexShrink: 0, gap: "6px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+                  <span style={{ fontSize: "11px", fontWeight: "700", textTransform: "uppercase", letterSpacing: "0.5px", color: "var(--text-primary)", whiteSpace: "nowrap" }}>
+                    Git
                   </span>
-                  <div style={{ display: "inline-flex", alignItems: "center", gap: "3px", backgroundColor: "var(--bg-tertiary)", padding: "1px 6px", borderRadius: "4px", fontSize: "10px", color: "var(--accent-oxide)", fontWeight: 600 }} title="Aktueller Git Branch">
-                    <Icon icon="octicon:git-branch-16" style={{ fontSize: "11px" }} />
-                    <span>{activeBranch}</span>
-                  </div>
+                  {isGitRepo && (
+                    <button
+                      type="button"
+                      onClick={() => setIsBranchMenuOpen((prev) => !prev)}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "4px",
+                        backgroundColor: "var(--bg-tertiary)",
+                        border: "1px solid var(--border-color)",
+                        padding: "2px 7px",
+                        borderRadius: "5px",
+                        fontSize: "10px",
+                        color: "var(--accent-color)",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        maxWidth: "120px",
+                        overflow: "hidden"
+                      }}
+                      title="Branch wechseln oder neuen Branch erstellen"
+                    >
+                      <Icon icon="octicon:git-branch-16" style={{ fontSize: "11px", flexShrink: 0 }} />
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{activeBranch}</span>
+                      <Icon icon="codicon:chevron-down" style={{ fontSize: "10px", flexShrink: 0 }} />
+                    </button>
+                  )}
                 </div>
 
-                <div style={{ display: "flex", alignItems: "center", gap: "2px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "2px", flexShrink: 0 }}>
                   <button
+                    type="button"
                     onClick={handleRefreshGitStatus}
-                    style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "4px", borderRadius: "4px", display: "flex", alignItems: "center" }}
-                    title="Status aktualisieren (Refresh)"
+                    disabled={isGitBusy}
+                    style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "4px", borderRadius: "4px", display: "flex", alignItems: "center", opacity: isGitBusy ? 0.5 : 1 }}
+                    title="Status & Historie aktualisieren"
                   >
                     <Icon icon="codicon:refresh" style={{ fontSize: "13px" }} />
                   </button>
-                  <button
-                    onClick={handleSyncRemote}
-                    style={{ background: "none", border: "none", color: effectiveAhead > 0 ? "var(--accent-oxide)" : "var(--text-muted)", cursor: "pointer", padding: "4px", borderRadius: "4px", display: "flex", alignItems: "center", gap: "2px" }}
-                    title={`Mit Remote synchronisieren (${effectiveBehind}↓ ${effectiveAhead}↑)`}
-                  >
-                    <Icon icon="codicon:sync" style={{ fontSize: "13px" }} />
-                    {effectiveAhead > 0 && <span style={{ fontSize: "9px", fontWeight: "700" }}>{effectiveAhead}↑</span>}
-                  </button>
-                  <button
-                    onClick={handleStageAll}
-                    style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "4px", borderRadius: "4px", display: "flex", alignItems: "center" }}
-                    title="Alle Änderungen bereitstellen (+)"
-                  >
-                    <Icon icon="codicon:add" style={{ fontSize: "13px" }} />
-                  </button>
-                </div>
-              </div>
-
-              {/* 2. Commit Message Box & Primary Action */}
-              <div style={{ padding: "10px 12px", borderBottom: "1px solid var(--border-color)", backgroundColor: "var(--bg-island)", flexShrink: 0 }}>
-                <textarea
-                  placeholder="Commit-Nachricht (Strg+Enter)..."
-                  value={ideGitMessage}
-                  onChange={(e) => setIdeGitMessage(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                      e.preventDefault();
-                      handleVSCodeCommit();
-                    }
-                  }}
-                  style={{
-                    width: "100%",
-                    height: "56px",
-                    backgroundColor: "var(--bg-canvas)",
-                    border: "1px solid var(--border-color)",
-                    borderRadius: "4px",
-                    padding: "6px 8px",
-                    fontSize: "11px",
-                    color: "var(--text-primary)",
-                    outline: "none",
-                    marginBottom: "8px",
-                    resize: "none",
-                    boxSizing: "border-box",
-                    fontFamily: "var(--font-sans)"
-                  }}
-                />
-                <button
-                  onClick={handleVSCodeCommit}
-                  style={{
-                    width: "100%",
-                    backgroundColor: "var(--accent-oxide)",
-                    color: "#FFFFFF",
-                    border: "none",
-                    borderRadius: "4px",
-                    fontSize: "11px",
-                    fontWeight: 600,
-                    padding: "6px 10px",
-                    cursor: "pointer",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "6px",
-                    boxShadow: "0 1px 3px rgba(0,0,0,0.2)"
-                  }}
-                >
-                  <Icon icon="codicon:check" /> Commit {stagedList.length > 0 ? `(${stagedList.length} bereitgestellt)` : `& Sync (${unstagedList.length})`}
-                </button>
-              </div>
-
-              {/* 3. Sections: Staged Changes & Working Tree Changes */}
-              <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column" }}>
-                {/* 3a. STAGED CHANGES */}
-                {stagedList.length > 0 && (
-                  <div style={{ display: "flex", flexDirection: "column", borderBottom: "1px solid var(--border-color)" }}>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        padding: "6px 12px",
-                        backgroundColor: "var(--bg-tertiary)",
-                        fontSize: "10px",
-                        fontWeight: 700,
-                        color: "var(--text-muted)",
-                        cursor: "pointer",
-                        userSelect: "none"
-                      }}
-                      onClick={() => setIsStagedCollapsed(!isStagedCollapsed)}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-                        <Icon icon={isStagedCollapsed ? "codicon:chevron-right" : "codicon:chevron-down"} />
-                        <span>STAGED CHANGES</span>
-                        <span style={{ backgroundColor: "var(--bg-island)", padding: "1px 5px", borderRadius: "8px", fontSize: "9px", color: "var(--text-secondary)" }}>
-                          {stagedList.length}
-                        </span>
-                      </div>
+                  {isGitRepo && (
+                    <>
                       <button
-                        onClick={(e) => { e.stopPropagation(); handleUnstageAll(); }}
-                        style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
-                        title="Alle Änderungen zurücknehmen (-)"
+                        type="button"
+                        onClick={handleGitFetch}
+                        disabled={isGitBusy}
+                        style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "4px", borderRadius: "4px", display: "flex", alignItems: "center" }}
+                        title="Fetch (--all --prune)"
                       >
-                        <Icon icon="codicon:remove" style={{ fontSize: "12px" }} />
+                        <Icon icon="codicon:cloud-download" style={{ fontSize: "13px" }} />
                       </button>
-                    </div>
-
-                    {!isStagedCollapsed && (
-                      <div style={{ display: "flex", flexDirection: "column" }}>
-                        {stagedList.map((item) => {
-                          const parts = item.path.replace(/\\/g, "/").split("/");
-                          const fileName = parts.pop() || item.path;
-                          const dirPath = parts.join("/");
-                          const statusColor = item.status === "A" ? "#73C991" : item.status === "D" ? "#F14C4C" : "#E5A93C";
-                          return (
-                            <div
-                              key={item.path}
-                              onClick={() => handleIdeFileSelect(item.path)}
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                padding: "4px 12px",
-                                fontSize: "11px",
-                                cursor: "pointer",
-                                borderBottom: "1px solid rgba(255,255,255,0.03)"
-                              }}
-                              className="ide-file-item"
-                            >
-                              <div style={{ display: "flex", alignItems: "center", gap: "6px", overflow: "hidden", minWidth: 0 }}>
-                                <Icon icon={getFileIcon(fileName)} style={{ fontSize: "13px", flexShrink: 0 }} />
-                                <span style={{ color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{fileName}</span>
-                                {dirPath && (
-                                  <span style={{ fontSize: "10px", color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{dirPath}</span>
-                                )}
-                              </div>
-                              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
-                                <span style={{ color: statusColor, fontWeight: 700, fontSize: "10px" }} title={`Staged (${item.status})`}>
-                                  {item.status}
-                                </span>
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); handleUnstageFile(item.path); }}
-                                  style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
-                                  title="Aus Staging entfernen (-)"
-                                >
-                                  <Icon icon="codicon:remove" style={{ fontSize: "11px" }} />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* 3b. WORKING TREE CHANGES */}
-                <div style={{ display: "flex", flexDirection: "column" }}>
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      padding: "6px 12px",
-                      backgroundColor: "var(--bg-tertiary)",
-                      fontSize: "10px",
-                      fontWeight: 700,
-                      color: "var(--text-muted)",
-                      cursor: "pointer",
-                      userSelect: "none"
-                    }}
-                    onClick={() => setIsChangesCollapsed(!isChangesCollapsed)}
-                  >
-                    <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-                      <Icon icon={isChangesCollapsed ? "codicon:chevron-right" : "codicon:chevron-down"} />
-                      <span>CHANGES</span>
-                      <span style={{ backgroundColor: "var(--bg-island)", padding: "1px 5px", borderRadius: "8px", fontSize: "9px", color: "var(--text-secondary)" }}>
-                        {unstagedList.length}
-                      </span>
-                    </div>
-                    {unstagedList.length > 0 && (
-                      <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-                        <button
-                          onClick={(e) => { e.stopPropagation(); handleDiscardAll(); }}
-                          style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
-                          title="Alle Änderungen verwerfen (Discard All)"
-                        >
-                          <Icon icon="codicon:discard" style={{ fontSize: "12px" }} />
-                        </button>
-                        <button
-                          onClick={(e) => { e.stopPropagation(); handleStageAll(); }}
-                          style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
-                          title="Alle Änderungen bereitstellen (+)"
-                        >
-                          <Icon icon="codicon:add" style={{ fontSize: "12px" }} />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {!isChangesCollapsed && (
-                    <div style={{ display: "flex", flexDirection: "column" }}>
-                      {unstagedList.map((item) => {
-                        const parts = item.path.replace(/\\/g, "/").split("/");
-                        const fileName = parts.pop() || item.path;
-                        const dirPath = parts.join("/");
-                        const isUntracked = item.status === "U" || item.status === "??";
-                        const statusColor = isUntracked ? "#4EC9B0" : item.status === "D" ? "#F14C4C" : "#E5A93C";
-                        return (
-                          <div
-                            key={item.path}
-                            onClick={() => handleIdeFileSelect(item.path)}
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              justifyContent: "space-between",
-                              padding: "4px 12px",
-                              fontSize: "11px",
-                              cursor: "pointer",
-                              borderBottom: "1px solid rgba(255,255,255,0.03)"
-                            }}
-                            className="ide-file-item"
-                          >
-                            <div style={{ display: "flex", alignItems: "center", gap: "6px", overflow: "hidden", minWidth: 0 }}>
-                              <Icon icon={getFileIcon(fileName)} style={{ fontSize: "13px", flexShrink: 0 }} />
-                              <span style={{ color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{fileName}</span>
-                              {dirPath && (
-                                <span style={{ fontSize: "10px", color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{dirPath}</span>
-                              )}
-                            </div>
-                            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
-                              <span style={{ color: statusColor, fontWeight: 700, fontSize: "10px" }} title={isUntracked ? "Untracked" : item.status === "D" ? "Deleted" : "Modified"}>
-                                {item.status}
-                              </span>
-                              <button
-                                onClick={(e) => { e.stopPropagation(); handleDiscardFile(item.path, isUntracked); }}
-                                style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
-                                title="Änderungen verwerfen"
-                              >
-                                <Icon icon="codicon:discard" style={{ fontSize: "11px" }} />
-                              </button>
-                              <button
-                                onClick={(e) => { e.stopPropagation(); handleStageFile(item.path); }}
-                                style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
-                                title="Bereitstellen (+)"
-                              >
-                                <Icon icon="codicon:add" style={{ fontSize: "11px" }} />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                      {unstagedList.length === 0 && stagedList.length === 0 && (
-                        <div style={{ fontSize: "11px", color: "var(--text-muted)", fontStyle: "italic", textAlign: "center", padding: "20px 14px", display: "flex", flexDirection: "column", alignItems: "center", gap: "6px" }}>
-                          <Icon icon="codicon:check-all" style={{ fontSize: "20px", color: "var(--accent-oxide)", opacity: 0.8 }} />
-                          <span>Arbeitsverzeichnis ist sauber.</span>
-                        </div>
-                      )}
-                    </div>
+                      <button
+                        type="button"
+                        onClick={handleGitPull}
+                        disabled={isGitBusy}
+                        style={{ background: "none", border: "none", color: effectiveBehind > 0 ? "var(--accent-relay)" : "var(--text-muted)", cursor: "pointer", padding: "4px", borderRadius: "4px", display: "flex", alignItems: "center", gap: "2px" }}
+                        title={`Pull (--rebase) (${effectiveBehind}↓)`}
+                      >
+                        <Icon icon="codicon:arrow-down" style={{ fontSize: "12px" }} />
+                        {effectiveBehind > 0 && <span style={{ fontSize: "9px", fontWeight: 700 }}>{effectiveBehind}</span>}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleGitPush}
+                        disabled={isGitBusy}
+                        style={{ background: "none", border: "none", color: effectiveAhead > 0 ? "var(--accent-color)" : "var(--text-muted)", cursor: "pointer", padding: "4px", borderRadius: "4px", display: "flex", alignItems: "center", gap: "2px" }}
+                        title={`Push (${effectiveAhead}↑)`}
+                      >
+                        <Icon icon="codicon:arrow-up" style={{ fontSize: "12px" }} />
+                        {effectiveAhead > 0 && <span style={{ fontSize: "9px", fontWeight: 700 }}>{effectiveAhead}</span>}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSyncRemote}
+                        disabled={isGitBusy}
+                        style={{ background: "none", border: "none", color: effectiveAhead > 0 || effectiveBehind > 0 ? "var(--accent-color)" : "var(--text-muted)", cursor: "pointer", padding: "4px", borderRadius: "4px", display: "flex", alignItems: "center" }}
+                        title={`Sync (Pull & Push: ${effectiveBehind}↓ ${effectiveAhead}↑)`}
+                      >
+                        <Icon icon="codicon:sync" style={{ fontSize: "13px" }} />
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
+
+              {/* Branch Switcher Popover */}
+              {isBranchMenuOpen && isGitRepo && (
+                <div
+                  style={{
+                    padding: "8px 10px",
+                    backgroundColor: "var(--bg-island)",
+                    borderBottom: "1px solid var(--border-color)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "6px",
+                    flexShrink: 0
+                  }}
+                >
+                  <div style={{ display: "flex", gap: "5px" }}>
+                    <input
+                      type="text"
+                      value={newBranchName}
+                      onChange={(e) => setNewBranchName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                          handleCreateBranch();
+                        }
+                      }}
+                      placeholder="Neuer Branch (z. B. feat/xyz)..."
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        padding: "4px 7px",
+                        borderRadius: "4px",
+                        border: "1px solid var(--border-color)",
+                        backgroundColor: "var(--bg-canvas)",
+                        color: "var(--text-primary)",
+                        fontSize: "11px"
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCreateBranch}
+                      disabled={!newBranchName.trim() || isGitBusy}
+                      style={{
+                        padding: "4px 8px",
+                        borderRadius: "4px",
+                        backgroundColor: "var(--accent-color)",
+                        color: "#FFFFFF",
+                        fontSize: "10px",
+                        fontWeight: 700,
+                        cursor: "pointer"
+                      }}
+                    >
+                      + Neu
+                    </button>
+                  </div>
+
+                  <div style={{ display: "flex", flexDirection: "column", maxHeight: "120px", overflowY: "auto", gap: "2px" }}>
+                    {gitBranches.map((b) => (
+                      <button
+                        key={b}
+                        type="button"
+                        onClick={() => handleSwitchBranch(b)}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          padding: "4px 6px",
+                          borderRadius: "4px",
+                          backgroundColor: b === activeBranch ? "var(--bg-active)" : "transparent",
+                          color: b === activeBranch ? "var(--accent-color)" : "var(--text-secondary)",
+                          fontSize: "11px",
+                          fontFamily: "var(--font-mono)",
+                          cursor: "pointer",
+                          textAlign: "left"
+                        }}
+                      >
+                        <span>{b}</span>
+                        {b === activeBranch && <Icon icon="codicon:check" />}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Non-Git Workspace CTA */}
+              {!isGitRepo && ideWorkspacePath ? (
+                <div style={{ padding: "24px 16px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: "10px", color: "var(--text-secondary)", fontSize: "12px" }}>
+                  <Icon icon="octicon:git-branch-16" style={{ fontSize: "28px", color: "var(--text-muted)", opacity: 0.7 }} />
+                  <div>Dieser Ordner ist noch kein Git-Repository.</div>
+                  <button
+                    type="button"
+                    onClick={handleGitInit}
+                    disabled={isGitBusy}
+                    className="settings-btn primary"
+                    style={{ width: "100%", padding: "7px 12px", fontSize: "11px", fontWeight: 700 }}
+                  >
+                    Repository initialisieren (git init)
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {/* 2. Commit Message Box & Primary Action + Stash Bar */}
+                  <div style={{ padding: "10px 12px", borderBottom: "1px solid var(--border-color)", backgroundColor: "var(--bg-island)", flexShrink: 0 }}>
+                    <textarea
+                      placeholder="Commit-Nachricht (Strg+Enter)..."
+                      value={ideGitMessage}
+                      onChange={(e) => setIdeGitMessage(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                          e.preventDefault();
+                          handleVSCodeCommit();
+                        }
+                      }}
+                      style={{
+                        width: "100%",
+                        height: "54px",
+                        backgroundColor: "var(--bg-canvas)",
+                        border: "1px solid var(--border-color)",
+                        borderRadius: "4px",
+                        padding: "6px 8px",
+                        fontSize: "11px",
+                        color: "var(--text-primary)",
+                        outline: "none",
+                        marginBottom: "8px",
+                        resize: "none",
+                        boxSizing: "border-box",
+                        fontFamily: "var(--font-ui)"
+                      }}
+                    />
+                    <div style={{ display: "flex", gap: "6px" }}>
+                      <button
+                        type="button"
+                        onClick={handleVSCodeCommit}
+                        disabled={isGitBusy}
+                        style={{
+                          flex: 1,
+                          backgroundColor: "var(--accent-color)",
+                          color: "#FFFFFF",
+                          border: "none",
+                          borderRadius: "4px",
+                          fontSize: "11px",
+                          fontWeight: 600,
+                          padding: "6px 10px",
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          gap: "5px",
+                          opacity: isGitBusy ? 0.65 : 1
+                        }}
+                      >
+                        <Icon icon="codicon:check" /> Commit {stagedList.length > 0 ? `(${stagedList.length})` : `(${unstagedList.length})`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleGitStash("push")}
+                        disabled={isGitBusy || totalChangesCount === 0}
+                        title="Änderungen zwischenspeichern (git stash)"
+                        style={{
+                          padding: "6px 8px",
+                          borderRadius: "4px",
+                          backgroundColor: "var(--bg-tertiary)",
+                          border: "1px solid var(--border-color)",
+                          color: "var(--text-secondary)",
+                          fontSize: "10px",
+                          fontWeight: 600,
+                          cursor: "pointer",
+                          opacity: totalChangesCount === 0 ? 0.5 : 1
+                        }}
+                      >
+                        Stash
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleGitStash("pop")}
+                        disabled={isGitBusy}
+                        title="Letzten Stash wiederherstellen (git stash pop)"
+                        style={{
+                          padding: "6px 8px",
+                          borderRadius: "4px",
+                          backgroundColor: "var(--bg-tertiary)",
+                          border: "1px solid var(--border-color)",
+                          color: "var(--text-secondary)",
+                          fontSize: "10px",
+                          fontWeight: 600,
+                          cursor: "pointer"
+                        }}
+                      >
+                        Pop
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 3. Sections: Staged Changes, Working Tree Changes & Commit History */}
+                  <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column" }}>
+                    {/* 3a. STAGED CHANGES */}
+                    {stagedList.length > 0 && (
+                      <div style={{ display: "flex", flexDirection: "column", borderBottom: "1px solid var(--border-color)" }}>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            padding: "6px 12px",
+                            backgroundColor: "var(--bg-tertiary)",
+                            fontSize: "10px",
+                            fontWeight: 700,
+                            color: "var(--text-muted)",
+                            cursor: "pointer",
+                            userSelect: "none"
+                          }}
+                          onClick={() => setIsStagedCollapsed(!isStagedCollapsed)}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                            <Icon icon={isStagedCollapsed ? "codicon:chevron-right" : "codicon:chevron-down"} />
+                            <span>STAGED CHANGES</span>
+                            <span style={{ backgroundColor: "var(--bg-island)", padding: "1px 5px", borderRadius: "8px", fontSize: "9px", color: "var(--text-secondary)" }}>
+                              {stagedList.length}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); handleUnstageAll(); }}
+                            style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
+                            title="Alle Änderungen zurücknehmen (-)"
+                          >
+                            <Icon icon="codicon:remove" style={{ fontSize: "12px" }} />
+                          </button>
+                        </div>
+
+                        {!isStagedCollapsed && (
+                          <div style={{ display: "flex", flexDirection: "column" }}>
+                            {stagedList.map((item) => {
+                              const parts = item.path.replace(/\\/g, "/").split("/");
+                              const fileName = parts.pop() || item.path;
+                              const dirPath = parts.join("/");
+                              const statusColor = item.status === "A" ? "#10B981" : item.status === "D" ? "#EF4444" : "#F59E0B";
+                              const isDiffSelected = activeDiffFile?.path === item.path && activeDiffFile.staged;
+                              return (
+                                <div
+                                  key={`staged-${item.path}`}
+                                  onClick={() => openGitDiffForFile(item.path, true)}
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    padding: "4px 10px 4px 12px",
+                                    fontSize: "11px",
+                                    cursor: "pointer",
+                                    backgroundColor: isDiffSelected ? "var(--bg-active)" : "transparent",
+                                    borderBottom: "1px solid rgba(255,255,255,0.03)"
+                                  }}
+                                  className="ide-file-item"
+                                  title="Klick für Staged-Diff gegen HEAD"
+                                >
+                                  <div style={{ display: "flex", alignItems: "center", gap: "6px", overflow: "hidden", minWidth: 0 }}>
+                                    <Icon icon={getFileIcon(fileName)} style={{ fontSize: "13px", flexShrink: 0 }} />
+                                    <span style={{ color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{fileName}</span>
+                                    {dirPath && (
+                                      <span style={{ fontSize: "10px", color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{dirPath}</span>
+                                    )}
+                                  </div>
+                                  <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setActiveDiffFile(null);
+                                        handleIdeFileSelect(item.path);
+                                      }}
+                                      style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
+                                      title="Datei im Editor öffnen"
+                                    >
+                                      <Icon icon="codicon:go-to-file" style={{ fontSize: "11px" }} />
+                                    </button>
+                                    <span style={{ color: statusColor, fontWeight: 700, fontSize: "10px", fontFamily: "var(--font-mono)" }}>
+                                      {item.status}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => { e.stopPropagation(); handleUnstageFile(item.path); }}
+                                      style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
+                                      title="Aus Staging entfernen (-)"
+                                    >
+                                      <Icon icon="codicon:remove" style={{ fontSize: "11px" }} />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 3b. WORKING TREE CHANGES */}
+                    <div style={{ display: "flex", flexDirection: "column", borderBottom: "1px solid var(--border-color)" }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          padding: "6px 12px",
+                          backgroundColor: "var(--bg-tertiary)",
+                          fontSize: "10px",
+                          fontWeight: 700,
+                          color: "var(--text-muted)",
+                          cursor: "pointer",
+                          userSelect: "none"
+                        }}
+                        onClick={() => setIsChangesCollapsed(!isChangesCollapsed)}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                          <Icon icon={isChangesCollapsed ? "codicon:chevron-right" : "codicon:chevron-down"} />
+                          <span>CHANGES</span>
+                          <span style={{ backgroundColor: "var(--bg-island)", padding: "1px 5px", borderRadius: "8px", fontSize: "9px", color: "var(--text-secondary)" }}>
+                            {unstagedList.length}
+                          </span>
+                        </div>
+                        {unstagedList.length > 0 && (
+                          <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); handleDiscardAll(); }}
+                              style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
+                              title="Alle Änderungen verwerfen (Discard All)"
+                            >
+                              <Icon icon="codicon:discard" style={{ fontSize: "12px" }} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); handleStageAll(); }}
+                              style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
+                              title="Alle Änderungen bereitstellen (+)"
+                            >
+                              <Icon icon="codicon:add" style={{ fontSize: "12px" }} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {!isChangesCollapsed && (
+                        <div style={{ display: "flex", flexDirection: "column" }}>
+                          {unstagedList.map((item) => {
+                            const parts = item.path.replace(/\\/g, "/").split("/");
+                            const fileName = parts.pop() || item.path;
+                            const dirPath = parts.join("/");
+                            const isUntracked = item.status === "U" || item.status === "??";
+                            const statusColor = isUntracked ? "#10B981" : item.status === "D" ? "#EF4444" : "#F59E0B";
+                            const isDiffSelected = activeDiffFile?.path === item.path && !activeDiffFile.staged;
+                            return (
+                              <div
+                                key={`unstaged-${item.path}`}
+                                onClick={() => openGitDiffForFile(item.path, false)}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  padding: "4px 10px 4px 12px",
+                                  fontSize: "11px",
+                                  cursor: "pointer",
+                                  backgroundColor: isDiffSelected ? "var(--bg-active)" : "transparent",
+                                  borderBottom: "1px solid rgba(255,255,255,0.03)"
+                                }}
+                                className="ide-file-item"
+                                title="Klick für Diff gegen HEAD"
+                              >
+                                <div style={{ display: "flex", alignItems: "center", gap: "6px", overflow: "hidden", minWidth: 0 }}>
+                                  <Icon icon={getFileIcon(fileName)} style={{ fontSize: "13px", flexShrink: 0 }} />
+                                  <span style={{ color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{fileName}</span>
+                                  {dirPath && (
+                                    <span style={{ fontSize: "10px", color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{dirPath}</span>
+                                  )}
+                                </div>
+                                <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setActiveDiffFile(null);
+                                      handleIdeFileSelect(item.path);
+                                    }}
+                                    style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
+                                    title="Datei im Editor öffnen"
+                                  >
+                                    <Icon icon="codicon:go-to-file" style={{ fontSize: "11px" }} />
+                                  </button>
+                                  <span style={{ color: statusColor, fontWeight: 700, fontSize: "10px", fontFamily: "var(--font-mono)" }}>
+                                    {item.status}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); handleDiscardFile(item.path, isUntracked); }}
+                                    style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
+                                    title="Änderungen verwerfen"
+                                  >
+                                    <Icon icon="codicon:discard" style={{ fontSize: "11px" }} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); handleStageFile(item.path); }}
+                                    style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
+                                    title="Bereitstellen (+)"
+                                  >
+                                    <Icon icon="codicon:add" style={{ fontSize: "11px" }} />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                          {unstagedList.length === 0 && stagedList.length === 0 && (
+                            <div style={{ fontSize: "11px", color: "var(--text-muted)", fontStyle: "italic", textAlign: "center", padding: "18px 14px", display: "flex", flexDirection: "column", alignItems: "center", gap: "6px" }}>
+                              <Icon icon="codicon:check-all" style={{ fontSize: "18px", color: "var(--accent-color)", opacity: 0.85 }} />
+                              <span>Arbeitsverzeichnis ist sauber.</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 3c. COMMIT HISTORY (LOG) */}
+                    <div style={{ display: "flex", flexDirection: "column" }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          padding: "6px 12px",
+                          backgroundColor: "var(--bg-tertiary)",
+                          fontSize: "10px",
+                          fontWeight: 700,
+                          color: "var(--text-muted)",
+                          cursor: "pointer",
+                          userSelect: "none"
+                        }}
+                        onClick={() => setIsCommitsCollapsed(!isCommitsCollapsed)}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                          <Icon icon={isCommitsCollapsed ? "codicon:chevron-right" : "codicon:chevron-down"} />
+                          <span>COMMITS</span>
+                          <span style={{ backgroundColor: "var(--bg-island)", padding: "1px 5px", borderRadius: "8px", fontSize: "9px", color: "var(--text-secondary)" }}>
+                            {gitCommits.length}
+                          </span>
+                        </div>
+                      </div>
+
+                      {!isCommitsCollapsed && (
+                        <div style={{ display: "flex", flexDirection: "column" }}>
+                          {gitCommits.map((c) => (
+                            <div
+                              key={c.hash}
+                              onClick={() => {
+                                navigator.clipboard.writeText(c.hash);
+                                showToast(`Commit-Hash ${c.shortHash} kopiert`);
+                              }}
+                              title={`${c.message}\n${c.author} • ${c.relativeTime}\nKlick kopiert Hash (${c.hash})`}
+                              style={{
+                                padding: "6px 12px",
+                                borderBottom: "1px solid rgba(255,255,255,0.03)",
+                                cursor: "pointer",
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: "2px"
+                              }}
+                              className="ide-file-item"
+                            >
+                              <div style={{ fontSize: "11px", color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {c.message}
+                              </div>
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "10px", color: "var(--text-muted)" }}>
+                                <span style={{ fontFamily: "var(--font-mono)", color: "var(--accent-relay)" }}>{c.shortHash}</span>
+                                <span>{c.relativeTime}</span>
+                              </div>
+                            </div>
+                          ))}
+                          {gitCommits.length === 0 && (
+                            <div style={{ padding: "12px", fontSize: "11px", color: "var(--text-muted)", fontStyle: "italic", textAlign: "center" }}>
+                              Noch keine Commits vorhanden.
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -1110,8 +1628,109 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
           )}
 
           {/* Editor Frame / Welcome Empty State */}
-          <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
-            {hasAnyOpenItem && activeIdeFile && !activeIdeFile.isFolder ? (
+          <div style={{ flex: 1, minHeight: 0, position: "relative", display: "flex", flexDirection: "column" }}>
+            {activeDiffFile ? (
+              <div style={{ display: "flex", flexDirection: "column", height: "100%", width: "100%" }}>
+                <div
+                  style={{
+                    height: "34px",
+                    padding: "0 12px",
+                    backgroundColor: "var(--bg-elevated)",
+                    borderBottom: "1px solid var(--border-color)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "10px",
+                    flexShrink: 0,
+                    fontSize: "11px"
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                    <Icon icon="lucide:git-compare" style={{ color: "var(--accent-color)", flexShrink: 0 }} />
+                    <span style={{ fontFamily: "var(--font-mono)", fontWeight: 700, color: "var(--text-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {activeDiffFile.path}
+                    </span>
+                    <span style={{ fontSize: "10px", padding: "1px 6px", borderRadius: "4px", backgroundColor: "var(--bg-island)", border: "1px solid var(--border-color)", color: "var(--text-secondary)" }}>
+                      HEAD ↔ {activeDiffFile.staged ? "Staged Index" : "Working Tree"}
+                    </span>
+                  </div>
+
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      onClick={() => setDiffSideBySide((prev) => !prev)}
+                      style={{ padding: "3px 8px", borderRadius: "4px", backgroundColor: "var(--bg-island)", border: "1px solid var(--border-color)", color: "var(--text-secondary)", fontSize: "10px", fontWeight: 600, cursor: "pointer" }}
+                    >
+                      {diffSideBySide ? "Inline-Diff" : "Side-by-Side"}
+                    </button>
+                    {activeDiffFile.staged ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleUnstageFile(activeDiffFile.path);
+                          setActiveDiffFile(null);
+                        }}
+                        style={{ padding: "3px 8px", borderRadius: "4px", backgroundColor: "var(--bg-island)", border: "1px solid var(--border-color)", color: "#F59E0B", fontSize: "10px", fontWeight: 600, cursor: "pointer" }}
+                      >
+                        Unstage (-)
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleStageFile(activeDiffFile.path);
+                          setActiveDiffFile(null);
+                        }}
+                        style={{ padding: "3px 8px", borderRadius: "4px", backgroundColor: "var(--accent-color)", color: "#FFFFFF", fontSize: "10px", fontWeight: 700, cursor: "pointer" }}
+                      >
+                        Stage (+)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const p = activeDiffFile.path;
+                        setActiveDiffFile(null);
+                        handleIdeFileSelect(p);
+                      }}
+                      style={{ padding: "3px 8px", borderRadius: "4px", backgroundColor: "var(--bg-island)", border: "1px solid var(--border-color)", color: "var(--text-primary)", fontSize: "10px", fontWeight: 600, cursor: "pointer" }}
+                    >
+                      Datei öffnen
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveDiffFile(null)}
+                      style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", padding: "3px", display: "flex", alignItems: "center" }}
+                      title="Diff schließen"
+                    >
+                      <Icon icon="codicon:close" />
+                    </button>
+                  </div>
+                </div>
+                <div style={{ flex: 1, minHeight: 0 }}>
+                  <DiffEditor
+                    height="100%"
+                    language={activeDiffFile.language}
+                    original={activeDiffFile.original}
+                    modified={activeDiffFile.modified}
+                    theme={getZenoMonacoTheme(theme)}
+                    beforeMount={handleEditorBeforeMount}
+                    options={{
+                      renderSideBySide: diffSideBySide,
+                      readOnly: true,
+                      originalEditable: false,
+                      minimap: { enabled: false },
+                      fontSize: editorSettings.fontSize,
+                      fontFamily: editorSettings.fontFamily,
+                      fontLigatures: editorSettings.fontLigatures,
+                      wordWrap: editorSettings.wordWrap,
+                      automaticLayout: true,
+                      scrollBeyondLastLine: false
+                    }}
+                  />
+                </div>
+              </div>
+            ) : hasAnyOpenItem && activeIdeFile && !activeIdeFile.isFolder ? (
               (activeIdeFile.language === "image" || !!activeIdeFile.name.toLowerCase().match(/\.(png|jpe?g|gif|svg|webp|ico|bmp)$/i)) ? (
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100%", padding: "20px", backgroundColor: "var(--bg-primary)" }}>
                   <div style={{ padding: "16px", borderRadius: "10px", backgroundColor: "var(--bg-secondary)", border: "1px solid var(--border-color)", boxShadow: "0 8px 24px rgba(0,0,0,0.15)", maxWidth: "80%", maxHeight: "80%", display: "flex", flexDirection: "column", alignItems: "center" }}>
@@ -1426,6 +2045,93 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
               </div>
             )}
           </div>
+
+          {/* IDE GIT STATUS BAR */}
+          <footer
+            className="zeno-status-bar"
+            style={{
+              height: "24px",
+              padding: "0 12px",
+              backgroundColor: "var(--bg-elevated)",
+              borderTop: "1px solid var(--border-color)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              fontSize: "11px",
+              color: "var(--text-secondary)",
+              flexShrink: 0,
+              userSelect: "none"
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setIdeSidebarTab("git");
+                  setIsBranchMenuOpen((prev) => !prev);
+                }}
+                style={{ display: "inline-flex", alignItems: "center", gap: "4px", color: "var(--accent-color)", fontWeight: 700, cursor: "pointer", fontSize: "11px" }}
+                title="Git Branch wechseln"
+              >
+                <Icon icon="octicon:git-branch-16" style={{ fontSize: "12px" }} />
+                <span>{isGitRepo ? activeBranch : "Kein Git"}</span>
+              </button>
+
+              {isGitRepo && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleSyncRemote}
+                    disabled={isGitBusy}
+                    style={{ display: "inline-flex", alignItems: "center", gap: "4px", color: effectiveAhead > 0 || effectiveBehind > 0 ? "var(--text-primary)" : "var(--text-muted)", cursor: "pointer", fontSize: "11px" }}
+                    title={`Remote Sync (${effectiveBehind}↓ ${effectiveAhead}↑)`}
+                  >
+                    <Icon icon="codicon:sync" style={{ fontSize: "12px" }} />
+                    <span>{effectiveBehind}↓ {effectiveAhead}↑</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIdeSidebarTab("git")}
+                    style={{ display: "inline-flex", alignItems: "center", gap: "4px", color: totalChangesCount > 0 ? "#F59E0B" : "var(--status-verified)", cursor: "pointer", fontSize: "11px" }}
+                    title="Source Control öffnen"
+                  >
+                    <Icon icon={totalChangesCount > 0 ? "codicon:diff" : "codicon:check"} style={{ fontSize: "12px" }} />
+                    <span>{totalChangesCount > 0 ? `${totalChangesCount} Änderungen (${stagedList.length} Staged)` : "Sauber"}</span>
+                  </button>
+                </>
+              )}
+
+              {isGitBusy && (
+                <span style={{ fontSize: "10px", color: "var(--accent-relay)", fontFamily: "var(--font-mono)" }}>
+                  Git aktiv...
+                </span>
+              )}
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+              {activeIdeFile && !activeIdeFile.isFolder && isGitRepo && gitStatusMap.has(getRelativeGitPath(activeIdeFile.path)) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rel = getRelativeGitPath(activeIdeFile.path);
+                    const meta = gitStatusMap.get(rel);
+                    openGitDiffForFile(rel, Boolean(meta?.isStaged));
+                  }}
+                  style={{ display: "inline-flex", alignItems: "center", gap: "4px", color: "var(--accent-relay)", fontWeight: 600, cursor: "pointer", fontSize: "11px" }}
+                  title="Git-Diff der aktuellen Datei anzeigen"
+                >
+                  <Icon icon="lucide:git-compare" style={{ fontSize: "12px" }} />
+                  <span>Diff anzeigen</span>
+                </button>
+              )}
+              {activeIdeFile && !activeIdeFile.isFolder && (
+                <span style={{ fontFamily: "var(--font-mono)", fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase" }}>
+                  {activeIdeFile.language}
+                </span>
+              )}
+            </div>
+          </footer>
 
         </main>
       </div>

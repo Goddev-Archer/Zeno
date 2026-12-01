@@ -219,6 +219,24 @@ export interface IdeWorkspaceGitStatus {
   behind: number;
 }
 
+export interface IdeGitCommit {
+  hash: string;
+  shortHash: string;
+  message: string;
+  author: string;
+  relativeTime: string;
+}
+
+export interface IdeGitDiffResult {
+  original: string;
+  modified: string;
+}
+
+export interface IdeGitBranchesResult {
+  current: string;
+  branches: string[];
+}
+
 export interface HubRuntimeItem {
   id: string;
   langKey: string;

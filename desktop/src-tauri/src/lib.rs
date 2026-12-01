@@ -845,6 +845,66 @@ pub struct IdeWorkspaceGitStatus {
     pub behind: usize,
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct IdeGitCommit {
+    pub hash: String,
+    pub short_hash: String,
+    pub message: String,
+    pub author: String,
+    pub relative_time: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct IdeGitDiffResult {
+    pub original: String,
+    pub modified: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct IdeGitBranchesResult {
+    pub current: String,
+    pub branches: Vec<String>,
+}
+
+fn parse_porcelain_branch_header(header: &str) -> (String, usize, usize) {
+    let trimmed = header.trim_start_matches("##").trim();
+    if trimmed.starts_with("No commits yet on ") {
+        return (trimmed.trim_start_matches("No commits yet on ").trim().to_string(), 0, 0);
+    }
+    if trimmed.starts_with("Initial commit on ") {
+        return (trimmed.trim_start_matches("Initial commit on ").trim().to_string(), 0, 0);
+    }
+
+    let mut ahead = 0usize;
+    let mut behind = 0usize;
+    let branch_part = if let Some(bracket_idx) = trimmed.find('[') {
+        let meta = &trimmed[bracket_idx + 1..].trim_end_matches(']');
+        for token in meta.split(',') {
+            let t = token.trim();
+            if let Some(num) = t.strip_prefix("ahead ") {
+                ahead = num.trim().parse::<usize>().unwrap_or(0);
+            } else if let Some(num) = t.strip_prefix("behind ") {
+                behind = num.trim().parse::<usize>().unwrap_or(0);
+            }
+        }
+        trimmed[..bracket_idx].trim()
+    } else {
+        trimmed
+    };
+
+    let branch = branch_part
+        .split("...")
+        .next()
+        .unwrap_or("HEAD")
+        .trim()
+        .to_string();
+
+    (branch, ahead, behind)
+}
+
 #[tauri::command]
 fn ide_get_git_status(dir_path: String) -> Result<IdeWorkspaceGitStatus, String> {
     let root = PathBuf::from(&dir_path);
@@ -859,10 +919,11 @@ fn ide_get_git_status(dir_path: String) -> Result<IdeWorkspaceGitStatus, String>
         });
     }
 
-    let branch_res = run_git_in_dir(&root, &["rev-parse", "--abbrev-ref", "HEAD"]);
-    let branch = match branch_res {
-        Ok(b) if !b.trim().is_empty() => b.trim().to_string(),
-        _ => {
+    // Single fast git process returns branch, ahead/behind, staged & unstaged
+    let status_res = run_git_in_dir(&root, &["status", "--porcelain=v1", "--branch", "-u"]);
+    let status_raw = match status_res {
+        Ok(out) => out,
+        Err(_) => {
             return Ok(IdeWorkspaceGitStatus {
                 is_repo: false,
                 branch: String::new(),
@@ -874,17 +935,29 @@ fn ide_get_git_status(dir_path: String) -> Result<IdeWorkspaceGitStatus, String>
         }
     };
 
-    let status_raw = run_git_in_dir(&root, &["status", "--porcelain", "-u"]).unwrap_or_default();
+    let mut branch = "main".to_string();
+    let mut ahead = 0usize;
+    let mut behind = 0usize;
     let mut staged = Vec::new();
     let mut unstaged = Vec::new();
 
     for line in status_raw.lines() {
+        if line.starts_with("##") {
+            let (b, a, bh) = parse_porcelain_branch_header(line);
+            branch = b;
+            ahead = a;
+            behind = bh;
+            continue;
+        }
         if line.len() < 3 {
             continue;
         }
         let x = line.chars().nth(0).unwrap_or(' ');
         let y = line.chars().nth(1).unwrap_or(' ');
-        let raw_path = &line[3..].trim();
+        let mut raw_path = line[3..].trim();
+        if let Some((_, dest)) = raw_path.split_once(" -> ") {
+            raw_path = dest.trim();
+        }
         let file_path = raw_path.trim_matches('"').replace('\\', "/");
 
         if x == '?' && y == '?' {
@@ -925,20 +998,6 @@ fn ide_get_git_status(dir_path: String) -> Result<IdeWorkspaceGitStatus, String>
         }
     }
 
-    let (ahead, behind) = match run_git_in_dir(&root, &["rev-list", "--left-right", "--count", "HEAD...@{u}"]) {
-        Ok(out) => {
-            let parts: Vec<&str> = out.split_whitespace().collect();
-            if parts.len() >= 2 {
-                let a = parts[0].parse::<usize>().unwrap_or(0);
-                let b = parts[1].parse::<usize>().unwrap_or(0);
-                (a, b)
-            } else {
-                (0, 0)
-            }
-        }
-        _ => (0, 0),
-    };
-
     Ok(IdeWorkspaceGitStatus {
         is_repo: true,
         branch,
@@ -950,12 +1009,143 @@ fn ide_get_git_status(dir_path: String) -> Result<IdeWorkspaceGitStatus, String>
 }
 
 #[tauri::command]
+fn ide_git_diff_file(dir_path: String, file_path: String, staged: bool) -> Result<IdeGitDiffResult, String> {
+    let root = PathBuf::from(&dir_path);
+    let normalized = file_path.replace('\\', "/");
+    let rel_path = normalized.trim_start_matches("./");
+
+    let head_spec = format!("HEAD:{}", rel_path);
+    let original = run_git_in_dir(&root, &["show", &head_spec]).unwrap_or_default();
+
+    let modified = if staged {
+        let index_spec = format!(":{}", rel_path);
+        run_git_in_dir(&root, &["show", &index_spec]).unwrap_or_default()
+    } else {
+        let full_path = root.join(rel_path);
+        fs::read_to_string(&full_path).unwrap_or_default()
+    };
+
+    Ok(IdeGitDiffResult { original, modified })
+}
+
+#[tauri::command]
+fn ide_git_log(dir_path: String, limit: Option<usize>) -> Result<Vec<IdeGitCommit>, String> {
+    let root = PathBuf::from(&dir_path);
+    let max_count = limit.unwrap_or(20).min(100);
+    let count_arg = format!("-n{}", max_count);
+    let raw = match run_git_in_dir(
+        &root,
+        &["log", &count_arg, "--pretty=format:%H%x1f%h%x1f%s%x1f%an%x1f%ar"],
+    ) {
+        Ok(out) => out,
+        Err(_) => return Ok(Vec::new()),
+    };
+
+    let mut commits = Vec::new();
+    for line in raw.lines() {
+        let parts: Vec<&str> = line.split('\x1f').collect();
+        if parts.len() >= 5 {
+            commits.push(IdeGitCommit {
+                hash: parts[0].to_string(),
+                short_hash: parts[1].to_string(),
+                message: parts[2].to_string(),
+                author: parts[3].to_string(),
+                relative_time: parts[4].to_string(),
+            });
+        }
+    }
+    Ok(commits)
+}
+
+#[tauri::command]
+fn ide_git_branches(dir_path: String) -> Result<IdeGitBranchesResult, String> {
+    let root = PathBuf::from(&dir_path);
+    let raw = run_git_in_dir(&root, &["branch", "--format=%(HEAD)|%(refname:short)"])
+        .unwrap_or_default();
+
+    let mut current = String::new();
+    let mut branches = Vec::new();
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some((head, name)) = trimmed.split_once('|') {
+            let b_name = name.trim().to_string();
+            if head.trim() == "*" {
+                current = b_name.clone();
+            }
+            if !b_name.is_empty() {
+                branches.push(b_name);
+            }
+        }
+    }
+
+    if current.is_empty() {
+        current = run_git_in_dir(&root, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .unwrap_or_else(|_| "main".to_string())
+            .trim()
+            .to_string();
+    }
+
+    Ok(IdeGitBranchesResult { current, branches })
+}
+
+#[tauri::command]
+fn ide_git_checkout(dir_path: String, branch: String, create_new: bool) -> Result<String, String> {
+    let root = PathBuf::from(&dir_path);
+    let b = branch.trim();
+    if b.is_empty() {
+        return Err("Branch-Name darf nicht leer sein.".to_string());
+    }
+    if create_new {
+        run_git_in_dir(&root, &["checkout", "-b", b])
+    } else {
+        run_git_in_dir(&root, &["checkout", b])
+    }
+}
+
+#[tauri::command]
+fn ide_git_pull(dir_path: String) -> Result<String, String> {
+    let root = PathBuf::from(&dir_path);
+    run_git_in_dir(&root, &["pull", "--rebase"])
+}
+
+#[tauri::command]
+fn ide_git_push(dir_path: String) -> Result<String, String> {
+    let root = PathBuf::from(&dir_path);
+    run_git_in_dir(&root, &["push"])
+}
+
+#[tauri::command]
+fn ide_git_fetch(dir_path: String) -> Result<String, String> {
+    let root = PathBuf::from(&dir_path);
+    run_git_in_dir(&root, &["fetch", "--all", "--prune"])
+}
+
+#[tauri::command]
+fn ide_git_stash(dir_path: String, action: String) -> Result<String, String> {
+    let root = PathBuf::from(&dir_path);
+    match action.as_str() {
+        "pop" => run_git_in_dir(&root, &["stash", "pop"]),
+        _ => run_git_in_dir(&root, &["stash", "push", "-u"]),
+    }
+}
+
+#[tauri::command]
+fn ide_git_init(dir_path: String) -> Result<String, String> {
+    let root = PathBuf::from(&dir_path);
+    run_git_in_dir(&root, &["init"])
+}
+
+#[tauri::command]
 fn ide_git_stage(dir_path: String, file_path: Option<String>) -> Result<(), String> {
     let root = PathBuf::from(&dir_path);
     if let Some(f) = file_path {
-        run_git_in_dir(&root, &["add", &f])?;
+        run_git_in_dir(&root, &["add", "--", &f])?;
     } else {
-        run_git_in_dir(&root, &["add", "."])?;
+        run_git_in_dir(&root, &["add", "-A"])?;
     }
     Ok(())
 }
@@ -964,8 +1154,8 @@ fn ide_git_stage(dir_path: String, file_path: Option<String>) -> Result<(), Stri
 fn ide_git_unstage(dir_path: String, file_path: Option<String>) -> Result<(), String> {
     let root = PathBuf::from(&dir_path);
     if let Some(f) = file_path {
-        if run_git_in_dir(&root, &["restore", "--staged", &f]).is_err() {
-            let _ = run_git_in_dir(&root, &["reset", "HEAD", &f]);
+        if run_git_in_dir(&root, &["restore", "--staged", "--", &f]).is_err() {
+            let _ = run_git_in_dir(&root, &["reset", "HEAD", "--", &f]);
         }
     } else {
         if run_git_in_dir(&root, &["restore", "--staged", "."]).is_err() {
@@ -986,7 +1176,7 @@ fn ide_git_discard(dir_path: String, file_path: String, is_untracked: bool) -> R
             let _ = fs::remove_file(&target);
         }
     } else {
-        if run_git_in_dir(&root, &["restore", &file_path]).is_err() {
+        if run_git_in_dir(&root, &["restore", "--", &file_path]).is_err() {
             let _ = run_git_in_dir(&root, &["checkout", "--", &file_path]);
         }
     }
@@ -1007,8 +1197,14 @@ fn ide_git_commit(dir_path: String, message: String) -> Result<String, String> {
 fn ide_git_sync(dir_path: String) -> Result<String, String> {
     let root = PathBuf::from(&dir_path);
     let pull_res = run_git_in_dir(&root, &["pull", "--rebase"]);
+    if let Err(e) = &pull_res {
+        let lower = e.to_lowercase();
+        if lower.contains("conflict") || lower.contains("unstaged") || lower.contains("uncommitted") {
+            return Err(format!("Git Pull fehlgeschlagen: {}", e));
+        }
+    }
     let push_res = run_git_in_dir(&root, &["push"]);
-    
+
     let mut summary = String::new();
     if let Ok(p) = pull_res {
         summary.push_str(&p);
@@ -1660,6 +1856,15 @@ pub fn run() {
             ide_delete_entry,
             ide_rename_entry,
             ide_get_git_status,
+            ide_git_diff_file,
+            ide_git_log,
+            ide_git_branches,
+            ide_git_checkout,
+            ide_git_pull,
+            ide_git_push,
+            ide_git_fetch,
+            ide_git_stash,
+            ide_git_init,
             ide_git_stage,
             ide_git_unstage,
             ide_git_discard,

@@ -273,3 +273,90 @@ export async function syncWorkspaceGit(dirPath: string): Promise<string> {
   return await invoke<string>("ide_git_sync", { dirPath });
 }
 
+/**
+ * Gets HEAD vs Working Tree (or Staged) file contents for Monaco DiffEditor.
+ */
+export async function getWorkspaceGitDiff(
+  dirPath: string,
+  filePath: string,
+  staged: boolean = false
+): Promise<{ original: string; modified: string }> {
+  if (!isTauriEnvironment()) {
+    return {
+      original: `// HEAD version of ${filePath}\nexport const version = "0.2.0";\n`,
+      modified: `// Working Tree version of ${filePath}\nexport const version = "0.2.1";\n`
+    };
+  }
+  return await invoke<{ original: string; modified: string }>("ide_git_diff_file", {
+    dirPath,
+    filePath,
+    staged
+  });
+}
+
+/**
+ * Gets recent commit log entries for a workspace repository.
+ */
+export async function getWorkspaceGitLog(
+  dirPath: string,
+  limit: number = 20
+): Promise<Array<{ hash: string; shortHash: string; message: string; author: string; relativeTime: string }>> {
+  if (!isTauriEnvironment()) {
+    return [
+      { hash: "97bd5d7", shortHash: "97bd5d7", message: "feat(ui): local variable fonts & modern UI", author: "CipherNaut", relativeTime: "vor 12 Min." },
+      { hash: "7f3c6b5", shortHash: "7f3c6b5", message: "feat: adopt new geometric Zeno logo", author: "CipherNaut", relativeTime: "vor 1 Std." }
+    ];
+  }
+  return await invoke("ide_git_log", { dirPath, limit });
+}
+
+/**
+ * Lists local Git branches and returns the currently checked out branch.
+ */
+export async function getWorkspaceGitBranches(
+  dirPath: string
+): Promise<{ current: string; branches: string[] }> {
+  if (!isTauriEnvironment()) {
+    return { current: "main", branches: ["main", "develop"] };
+  }
+  return await invoke("ide_git_branches", { dirPath });
+}
+
+/**
+ * Checks out an existing branch or creates a new branch (-b).
+ */
+export async function checkoutWorkspaceGitBranch(
+  dirPath: string,
+  branch: string,
+  createNew: boolean = false
+): Promise<string> {
+  if (!isTauriEnvironment()) return `Switched to branch '${branch}'`;
+  return await invoke<string>("ide_git_checkout", { dirPath, branch, createNew });
+}
+
+export async function pullWorkspaceGit(dirPath: string): Promise<string> {
+  if (!isTauriEnvironment()) return "Already up to date.";
+  return await invoke<string>("ide_git_pull", { dirPath });
+}
+
+export async function pushWorkspaceGit(dirPath: string): Promise<string> {
+  if (!isTauriEnvironment()) return "Everything up-to-date";
+  return await invoke<string>("ide_git_push", { dirPath });
+}
+
+export async function fetchWorkspaceGit(dirPath: string): Promise<string> {
+  if (!isTauriEnvironment()) return "Fetched origin";
+  return await invoke<string>("ide_git_fetch", { dirPath });
+}
+
+export async function stashWorkspaceGit(dirPath: string, action: "push" | "pop" = "push"): Promise<string> {
+  if (!isTauriEnvironment()) return action === "pop" ? "Dropped refs/stash@{0}" : "Saved working directory";
+  return await invoke<string>("ide_git_stash", { dirPath, action });
+}
+
+export async function initWorkspaceGit(dirPath: string): Promise<string> {
+  if (!isTauriEnvironment()) return "Initialized empty Git repository";
+  return await invoke<string>("ide_git_init", { dirPath });
+}
+
+
