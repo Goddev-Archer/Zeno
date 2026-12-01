@@ -1,5 +1,9 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/noto-sans";
+import "@fontsource-variable/jetbrains-mono";
+import "@fontsource-variable/fira-code";
 import "./icons";
 import App from "./App";
 

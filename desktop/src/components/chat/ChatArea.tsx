@@ -615,15 +615,19 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     const val = e.target.value;
                     setInputText(val);
                     setShowCommandSuggestions(val.startsWith("/"));
-                    // Auto-grow textarea height
-                    e.target.style.height = "auto";
-                    e.target.style.height = `${Math.min(e.target.scrollHeight, 220)}px`;
+                    if (!CSS.supports?.("field-sizing", "content")) {
+                      e.target.style.height = "auto";
+                      e.target.style.height = `${Math.min(e.target.scrollHeight, 220)}px`;
+                    }
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                       e.preventDefault();
                       handleSendMessage(e);
-                      e.currentTarget.style.height = "auto";
+                      if (!CSS.supports?.("field-sizing", "content")) {
+                        e.currentTarget.style.height = "auto";
+                      }
                     }
                   }}
                   autoComplete="off"

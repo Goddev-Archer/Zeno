@@ -4,6 +4,18 @@ import { loader } from "@monaco-editor/react";
 import * as monaco from "monaco-editor";
 import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
+import {
+  registerZenoMonacoThemes,
+  ZenoEditorSettings,
+  loadEditorSettings,
+  saveEditorSettings
+} from "./utils/monacoThemes";
+import {
+  ZenoUiPreferences,
+  loadUiPreferences,
+  saveUiPreferences,
+  applyUiPreferencesToDom
+} from "./utils/appearancePresets";
 
 // --- TYPES & UTILS ---
 import {
@@ -124,61 +136,15 @@ if (typeof window !== "undefined") {
 }
 
 loader.config({ monaco });
+registerZenoMonacoThemes(monaco);
 
 // --- MULTI-LANGUAGE INTELLISENSE ENGINE FOR MONACO ---
 let isIntelliSenseRegistered = false;
 
-function setupZenoIntelliSense(monaco: any) {
-  if (isIntelliSenseRegistered || !monaco) return;
+function setupZenoIntelliSense(monacoInstance: any) {
+  if (isIntelliSenseRegistered || !monacoInstance) return;
   isIntelliSenseRegistered = true;
-
-  // Register Custom Zeno Themes
-  monaco.editor.defineTheme("zeno-dark-theme", {
-    base: "vs-dark",
-    inherit: true,
-    rules: [
-      { token: "comment", foreground: "5C6370", fontStyle: "italic" },
-      { token: "keyword", foreground: "CF8E6D", fontStyle: "bold" },
-      { token: "string", foreground: "6A8759" },
-      { token: "number", foreground: "6897BB" },
-      { token: "regexp", foreground: "9A5334" },
-      { token: "type", foreground: "A9B7C6" },
-      { token: "class", foreground: "A9B7C6" },
-      { token: "function", foreground: "57B6C2" },
-      { token: "variable", foreground: "A9B7C6" }
-    ],
-    colors: {
-      "editor.background": "#18191B",
-      "editor.foreground": "#E3E4E8",
-      "editor.lineHighlightBackground": "#26282E",
-      "editor.selectionBackground": "#214283",
-      "editorCursor.foreground": "#528BFF",
-      "editorWhitespace.foreground": "#3B4048",
-      "editorLineNumber.foreground": "#4B5263",
-      "editorLineNumber.activeForeground": "#E3E4E8"
-    }
-  });
-
-  monaco.editor.defineTheme("zeno-light-theme", {
-    base: "vs",
-    inherit: true,
-    rules: [
-      { token: "comment", foreground: "5C6370", fontStyle: "italic" },
-      { token: "keyword", foreground: "0033B3", fontStyle: "bold" },
-      { token: "string", foreground: "067D17" },
-      { token: "number", foreground: "1750EB" },
-      { token: "function", foreground: "00627A" }
-    ],
-    colors: {
-      "editor.background": "#E3E4E8",
-      "editor.foreground": "#060607",
-      "editor.lineHighlightBackground": "#DFE1E5",
-      "editor.selectionBackground": "#A6D2FF",
-      "editorCursor.foreground": "#0066CC",
-      "editorLineNumber.foreground": "#ADADAD",
-      "editorLineNumber.activeForeground": "#060607"
-    }
-  });
+  registerZenoMonacoThemes(monacoInstance);
 }
 
 function getContrastColor(hexColor: string): string {
@@ -469,10 +435,30 @@ function ZenoMainApp() {
   };
 
   // Appearance & Design Tokens State
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
-  const [canvasColor, setCanvasColor] = useState<string>("#18191B");
-  const [glowColor, setGlowColor] = useState<string>("#3574F0");
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    try {
+      const saved = localStorage.getItem("zeno_color_scheme");
+      return saved === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+  const [canvasColor, setCanvasColor] = useState<string>("#08080B");
+  const [glowColor, setGlowColor] = useState<string>("#38BDF8");
   const [glassmorphism, setGlassmorphism] = useState<boolean>(true);
+  const [editorSettings, setEditorSettings] = useState<ZenoEditorSettings>(() => loadEditorSettings());
+  const [uiPreferences, setUiPreferences] = useState<ZenoUiPreferences>(() => loadUiPreferences());
+
+  const handleUpdateEditorSettings = (next: ZenoEditorSettings) => {
+    setEditorSettings(next);
+    saveEditorSettings(next);
+  };
+
+  const handleUpdateUiPreferences = (next: ZenoUiPreferences) => {
+    setUiPreferences(next);
+    saveUiPreferences(next);
+    applyUiPreferencesToDom(next);
+  };
 
   // Voice Channel & Audio State
   const [connectedVoice, setConnectedVoice] = useState<string | null>(null);
@@ -1785,10 +1771,19 @@ function ZenoMainApp() {
     showToast("🚀 Gepatchtes Snippet als Antwort im Kanal geteilt!");
   };
 
-  // Theme toggle
+  // Theme toggle & modern <meta name="color-scheme"> synchronization
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     document.body.setAttribute("data-theme", theme);
+    const metaColorScheme = document.querySelector('meta[name="color-scheme"]');
+    if (metaColorScheme) {
+      metaColorScheme.setAttribute("content", theme);
+    }
+    try {
+      localStorage.setItem("zeno_color_scheme", theme);
+    } catch {
+      // Ignore storage errors
+    }
     if (theme === "light") {
       document.body.classList.add("light-mode");
       document.body.classList.remove("dark-mode");
@@ -1797,6 +1792,10 @@ function ZenoMainApp() {
       document.body.classList.add("dark-mode");
     }
   }, [theme]);
+
+  useEffect(() => {
+    applyUiPreferencesToDom(uiPreferences);
+  }, [uiPreferences]);
 
   const handleThemeToggle = () => {
     const nextTheme = theme === "dark" ? "light" : "dark";
@@ -2774,6 +2773,7 @@ function ZenoMainApp() {
             isIdeConsoleExpanded={isIdeConsoleExpanded}
             ideConsoleOutput={ideConsoleOutput}
             theme={theme}
+            editorSettings={editorSettings}
             activeIdeFile={activeIdeFile}
             ideWorkspacePath={ideWorkspacePath}
             recentWorkspaces={recentWorkspaces}
@@ -2875,6 +2875,8 @@ function ZenoMainApp() {
         onSendPatchedSnippet={handleSendPatchedSnippet}
         onCloseSnippetPatcher={() => setActivePatchedSnippet(null)}
         theme={theme}
+        editorSettings={editorSettings}
+        showToast={showToast}
         onClosePanel={() => setIsMembersOpen(false)}
         isDmMode={activeServerId === "home" && homeTab === "dm"}
         activeDmPeer={
@@ -2887,8 +2889,9 @@ function ZenoMainApp() {
           setEditorCode(code);
           setEditorLanguage(language);
           setEditorFilename(title || `snippet.${language}`);
-          setHomeTab("ide");
-          showToast("Snippet in die Zeno IDE geladen! 🛠️");
+          setEditorWorkflowStep("editor");
+          setIsEditorOpen(true);
+          showToast("Snippet in Vollbild-IDE geöffnet! 🛠️");
         }}
       />
 
@@ -2927,6 +2930,11 @@ function ZenoMainApp() {
         canvasColor={canvasColor}
         glowColor={glowColor}
         theme={theme}
+        setTheme={setTheme}
+        uiPreferences={uiPreferences}
+        onUpdateUiPreferences={handleUpdateUiPreferences}
+        editorSettings={editorSettings}
+        onUpdateEditorSettings={handleUpdateEditorSettings}
         lightPresets={lightPresets}
         darkPresets={darkPresets}
         editorRuntimes={editorRuntimes}
@@ -2982,6 +2990,7 @@ function ZenoMainApp() {
         isRenaming={isRenaming}
         editorOutput={editorOutput}
         theme={theme}
+        editorSettings={editorSettings}
         fileInputRef={fileInputRef}
         onClose={() => setIsEditorOpen(false)}
         setEditorWorkflowStep={setEditorWorkflowStep}
