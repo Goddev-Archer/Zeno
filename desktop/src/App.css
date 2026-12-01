@@ -3,10 +3,23 @@
    JetBrains IDE-Inspired Dark Theme (IntelliJ / Rider "New UI")
    ============================================================ */
 
-/* ── Google Fonts ──────────────────────────────────────────── */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap');
-
 /* ── Design Tokens: Dual-Theme (Carbon & Oxide & Warm Parchment) ── */
+:root {
+  color-scheme: light dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]),
+[data-theme="dark"],
+body.dark-mode {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]),
+[data-theme="light"],
+body.light-mode {
+  color-scheme: light;
+}
+
 :root,
 [data-theme="dark"],
 body.dark-mode {
@@ -34,25 +47,41 @@ body.dark-mode {
   --glow-color-1: rgba(249, 115, 22, 0.16);
   --glow-color-2: rgba(56, 189, 248, 0.12);
 
-  /* Semantic Aliases for compatibility */
+  /* Semantic Aliases & Reactive color-mix() Tokens */
   --bg-primary:     var(--bg-island);
   --bg-secondary:   var(--bg-island-alt);
   --bg-tertiary:    var(--bg-elevated);
-  --bg-hover:       rgba(249, 115, 22, 0.12);
-  --bg-active:      rgba(249, 115, 22, 0.18);
   --border-color:   var(--border-island);
   --accent-color:   var(--accent-oxide);
-  --accent-hover:   #FB923C;
+  --accent-hover:   color-mix(in oklab, var(--accent-color) 85%, white);
+  --accent-soft:    color-mix(in oklab, var(--accent-color) 15%, transparent);
+  --bg-hover:       color-mix(in oklab, var(--accent-color) 12%, transparent);
+  --bg-active:      color-mix(in oklab, var(--accent-color) 20%, transparent);
+  --border-focus:   color-mix(in oklab, var(--accent-color) 55%, var(--border-island));
   --accent-success: var(--status-verified);
   --accent-warning: var(--status-warning);
   --accent-danger:  var(--status-danger);
 
-  /* Typography: Noto Sans for universal internationalized content, Inter/JetBrains for branding */
-  --font-ui:      'Noto Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-content: 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-header:  'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-mono:    'JetBrains Mono', monospace;
+  /* Scrollbar Tokens (WCAG >= 3:1 contrast thumb vs track) */
+  --scrollbar-thumb: #52525E;
+  --scrollbar-track: var(--bg-island);
+
+  /* Native UI Accent */
+  accent-color: var(--accent-color);
+
+  /* Typography: Local Variable Fonts (Zero-Knowledge / Offline) */
+  --font-ui:      'Noto Sans Variable', 'Noto Sans', 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-content: 'Noto Sans Variable', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-header:  'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono:    'JetBrains Mono Variable', 'JetBrains Mono', 'Fira Code Variable', 'Fira Code', monospace;
+
+  /* Reactive Density & Chat Typography Tokens */
+  --chat-font-size: 13px;
+  --msg-padding-y:  8px;
+  --msg-padding-x:  16px;
+  --msg-gap:        12px;
+  --sidebar-item-py: 6px;
 
   /* Floating Island System */
   --island-gap:    8px;
@@ -68,6 +97,21 @@ body.dark-mode {
 
   /* SVG Noise overlay for rich texture */
   --noise-texture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.02'/%3E%3C/svg%3E");
+}
+
+/* ── Density Modes ─────────────────────────────────────────── */
+[data-density="compact"] {
+  --msg-padding-y: 4px;
+  --msg-padding-x: 12px;
+  --msg-gap: 8px;
+  --sidebar-item-py: 4px;
+}
+
+[data-density="comfortable"] {
+  --msg-padding-y: 12px;
+  --msg-padding-x: 20px;
+  --msg-gap: 14px;
+  --sidebar-item-py: 8px;
 }
 
 /* ── Reset & Baseline ──────────────────────────────────────── */
@@ -90,6 +134,7 @@ html {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   height: 100%;
+  accent-color: var(--accent-color);
 }
 
 body {
@@ -102,6 +147,11 @@ body {
   line-height: 1.4;
   overflow: hidden;
   user-select: none;
+}
+
+::selection {
+  background-color: color-mix(in oklab, var(--accent-color) 32%, transparent);
+  color: var(--text-primary);
 }
 
 /* ── Typography Roles (Noto Sans Content vs. Brand/Header/Footer/Eyecatcher) ── */
@@ -121,6 +171,26 @@ body {
 .panel-header,
 h1, h2, h3 {
   font-family: var(--font-header);
+}
+
+/* Balanced line wrapping for short headings & titles */
+h1, h2, h3, h4, h5, h6,
+.modal-header h3,
+.settings-title,
+.chat-header-title,
+.onboarding-header h3 {
+  text-wrap: balance;
+}
+
+/* Pretty line wrapping for paragraphs and long-form chat/docs copy */
+.message-content,
+.zeno-markdown-body p,
+.zeno-markdown-body li,
+.zeno-markdown-body blockquote,
+.chat-markdown p,
+.chat-markdown li,
+.settings-help-text {
+  text-wrap: pretty;
 }
 
 .zeno-status-bar,
@@ -155,7 +225,7 @@ h1, h2, h3 {
   font-family: var(--font-display);
 }
 
-button, input, textarea {
+button, input, textarea, select {
   font: inherit;
   color: inherit;
   background: none;
@@ -171,21 +241,50 @@ ul, ol {
   list-style: none;
 }
 
-/* Custom Scrollbars */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+/* ── Modern Standard Scrollbars (with High-Contrast & WebKit Fallback) ── */
+* {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
 }
-::-webkit-scrollbar-track {
-  background: var(--bg-primary);
+
+@media (prefers-contrast: more) {
+  :root,
+  [data-theme="dark"],
+  body.dark-mode {
+    --scrollbar-thumb: #FFFFFF;
+    --scrollbar-track: #000000;
+  }
+
+  [data-theme="light"],
+  body.light-mode {
+    --scrollbar-thumb: #000000;
+    --scrollbar-track: #FFFFFF;
+  }
 }
-::-webkit-scrollbar-thumb {
-  background: var(--border-color);
-  border: 2px solid var(--bg-primary);
-  border-radius: 4px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--text-muted);
+
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border: 2px solid var(--scrollbar-track);
+    border-radius: 4px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--accent-color);
+  }
 }
 
 /* ── App Grid Layout ───────────────────────────────────────── */
@@ -1425,14 +1524,16 @@ body.light-mode .titlebar-btn:hover {
 
 .message {
   display: flex;
-  padding: 8px 16px 2px 16px;
-  gap: 12px;
+  padding: var(--msg-padding-y, 8px) var(--msg-padding-x, 16px) 2px var(--msg-padding-x, 16px);
+  gap: var(--msg-gap, 12px);
   transition: background-color var(--transition-fast);
   flex-shrink: 0;
   min-height: fit-content;
   width: 100%;
   box-sizing: border-box;
   position: relative;
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 64px;
 }
 
 .message:hover {
@@ -1454,6 +1555,7 @@ body.light-mode .message:hover,
   width: 100%;
   box-sizing: border-box;
   position: relative;
+  contain-intrinsic-size: auto none auto 26px;
 }
 
 .message.message-compact:hover {
@@ -1586,7 +1688,7 @@ body.light-mode .message.message-compact:hover,
 }
 
 .message-content {
-  font-size: 13px;
+  font-size: var(--chat-font-size, 13px);
   line-height: 1.5;
   color: var(--text-primary);
   user-select: text;
@@ -2155,18 +2257,24 @@ body.light-mode,
   --glow-color-1: rgba(234, 88, 12, 0.12);
   --glow-color-2: rgba(2, 132, 199, 0.08);
 
-  /* Semantic Aliases */
+  /* Semantic Aliases & Reactive color-mix() Tokens */
   --bg-primary:     var(--bg-island);
   --bg-secondary:   var(--bg-island-alt);
   --bg-tertiary:    var(--bg-elevated);
-  --bg-hover:       rgba(234, 88, 12, 0.08);
-  --bg-active:      rgba(234, 88, 12, 0.14);
   --border-color:   var(--border-island);
   --accent-color:   var(--accent-oxide);
-  --accent-hover:   #C2410C;
+  --accent-hover:   color-mix(in oklab, var(--accent-color) 82%, black);
+  --accent-soft:    color-mix(in oklab, var(--accent-color) 12%, transparent);
+  --bg-hover:       color-mix(in oklab, var(--accent-color) 10%, transparent);
+  --bg-active:      color-mix(in oklab, var(--accent-color) 16%, transparent);
+  --border-focus:   color-mix(in oklab, var(--accent-color) 55%, var(--border-island));
   --accent-success: var(--status-verified);
   --accent-warning: var(--status-warning);
   --accent-danger:  var(--status-danger);
+
+  /* Scrollbar Tokens (WCAG >= 3:1 contrast against Warm Parchment track) */
+  --scrollbar-thumb: #78716C;
+  --scrollbar-track: var(--bg-island);
 }
 
 /* Light mode adjustments for components */
@@ -5757,10 +5865,14 @@ textarea.message-input {
   outline: none;
   background: transparent;
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--chat-font-size, 13px);
   line-height: 1.5;
   color: var(--text-primary);
   width: 100%;
+  height: auto;
+  field-sizing: content;
+  min-block-size: 1.5lh;
+  max-block-size: 10lh;
   min-height: 22px;
   max-height: 220px;
   overflow-y: auto;
@@ -5815,11 +5927,13 @@ body.light-mode .git-owner-bar,
 @keyframes zenoViewFade {
   0% {
     opacity: 0;
-    transform: translateY(4px) scale(0.995);
+    translate: 0 4px;
+    scale: 0.995;
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    translate: 0 0;
+    scale: 1;
   }
 }
 
@@ -5832,40 +5946,124 @@ body.light-mode .git-owner-bar,
   animation: zenoViewFade 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Modal Animations */
-@keyframes zenoBackdropFadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes zenoModalPopIn {
-  0% {
-    opacity: 0;
-    transform: scale(0.95) translateY(10px);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
-}
-
+/* Modern Modal & Overlay Transitions (@starting-style + transition-behavior: allow-discrete) */
 .modal-overlay {
-  animation: zenoBackdropFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 1;
+  transition:
+    opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    display 0.2s,
+    overlay 0.2s;
+  transition-behavior: allow-discrete;
+}
+
+@starting-style {
+  .modal-overlay {
+    opacity: 0;
+  }
 }
 
 .modal-overlay .zeno-dialog-modal,
 .modal-overlay .code-editor-modal,
 .modal-overlay .marketplace-modal,
 .modal-overlay .sovereign-modal-card {
-  animation: zenoModalPopIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+  transition:
+    opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    translate 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    scale 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@starting-style {
+  .modal-overlay .zeno-dialog-modal,
+  .modal-overlay .code-editor-modal,
+  .modal-overlay .marketplace-modal,
+  .modal-overlay .sovereign-modal-card {
+    opacity: 0;
+    translate: 0 10px;
+    scale: 0.96;
+  }
 }
 
 .settings-modal {
-  animation: zenoBackdropFadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 1;
+  transition:
+    opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+    display 0.2s;
+  transition-behavior: allow-discrete;
+}
+
+@starting-style {
+  .settings-modal {
+    opacity: 0;
+  }
+}
+
+/* ── Reduced Motion Support (System Preference & Manual App Toggle) ── */
+@media (prefers-reduced-motion: reduce) {
+  .zeno-dashboard,
+  .zeno-ide-workspace,
+  .chat-area,
+  .wasm-hub-container,
+  .zeno-knowledge-hub-view,
+  .zeno-plugins-container {
+    animation: none;
+  }
+
+  .modal-overlay .zeno-dialog-modal,
+  .modal-overlay .code-editor-modal,
+  .modal-overlay .marketplace-modal,
+  .modal-overlay .sovereign-modal-card {
+    translate: none;
+    scale: 1;
+    transition: opacity 0.12s ease;
+  }
+
+  @starting-style {
+    .modal-overlay .zeno-dialog-modal,
+    .modal-overlay .code-editor-modal,
+    .modal-overlay .marketplace-modal,
+    .modal-overlay .sovereign-modal-card {
+      translate: none;
+      scale: 1;
+      opacity: 0;
+    }
+  }
+
+  .right-panel-island {
+    transition: opacity 0.14s ease, border-color 0.14s ease;
+  }
+
+  .tab-pulse-dot {
+    animation: none;
+  }
+}
+
+:root[data-reduced-motion="true"] .zeno-dashboard,
+:root[data-reduced-motion="true"] .zeno-ide-workspace,
+:root[data-reduced-motion="true"] .chat-area,
+:root[data-reduced-motion="true"] .wasm-hub-container,
+:root[data-reduced-motion="true"] .zeno-knowledge-hub-view,
+:root[data-reduced-motion="true"] .zeno-plugins-container {
+  animation: none;
+}
+
+:root[data-reduced-motion="true"] .modal-overlay .zeno-dialog-modal,
+:root[data-reduced-motion="true"] .modal-overlay .code-editor-modal,
+:root[data-reduced-motion="true"] .modal-overlay .marketplace-modal,
+:root[data-reduced-motion="true"] .modal-overlay .sovereign-modal-card {
+  translate: none;
+  scale: 1;
+  transition: opacity 0.12s ease;
+}
+
+:root[data-reduced-motion="true"] .right-panel-island {
+  transition: opacity 0.14s ease, border-color 0.14s ease;
+}
+
+:root[data-reduced-motion="true"] .tab-pulse-dot {
+  animation: none;
 }
 
 
@@ -6159,6 +6357,20 @@ body.light-mode .right-panel-island {
 }
 
 /* Monaco Snippet Patcher inside Right Island */
+.right-panel-island.patcher-mode {
+  width: 420px;
+}
+
+.right-panel-island.patcher-mode.patcher-diff-active {
+  width: 540px;
+}
+
+.right-panel-island.patcher-mode .right-island-header,
+.right-panel-island.patcher-mode .right-island-body {
+  width: 100%;
+  min-width: 280px;
+}
+
 .patcher-content-container {
   flex: 1;
   display: flex;
@@ -6168,35 +6380,128 @@ body.light-mode .right-panel-island {
 
 .patcher-meta-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
   background-color: var(--bg-elevated);
   border-bottom: 1px solid var(--border-island);
   font-size: 11px;
 }
 
-.patcher-file-tag {
+.patcher-header-top-row {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+
+.patcher-file-tag {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
   font-family: var(--font-mono, monospace);
   color: var(--text-primary);
 }
 
-.patcher-file-tag .file-lang-pill {
-  font-size: 9px;
-  padding: 1px 5px;
-  border-radius: 4px;
+.patcher-filename-input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid transparent;
   background-color: var(--bg-island);
-  color: var(--accent-oxide);
+  color: var(--text-primary);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.patcher-filename-input:hover,
+.patcher-filename-input:focus {
+  border-color: var(--border-focus, var(--accent-color));
+  background-color: var(--bg-canvas);
+}
+
+.patcher-lang-select {
+  padding: 3px 6px;
+  border-radius: 5px;
   border: 1px solid var(--border-island);
+  background-color: var(--bg-island);
+  color: var(--accent-color);
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  font-weight: 600;
   text-transform: uppercase;
+  cursor: pointer;
+  flex-shrink: 0;
+  max-inline-size: 120px;
+}
+
+.patcher-lang-select:focus {
+  border-color: var(--border-focus, var(--accent-color));
+}
+
+.patcher-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.patcher-quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.patcher-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-island);
+  background-color: var(--bg-island);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.patcher-tool-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-focus, var(--accent-color));
+  background-color: var(--bg-hover);
+}
+
+.patcher-tool-btn.active {
+  color: var(--accent-color);
+  border-color: var(--accent-color);
+  background-color: var(--accent-soft, rgba(249, 115, 22, 0.14));
 }
 
 .patcher-sender-meta {
   color: var(--text-muted);
   font-size: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.patcher-diff-pill {
+  font-family: var(--font-mono, monospace);
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background-color: color-mix(in oklab, var(--status-verified) 16%, transparent);
+  color: var(--status-verified);
+  border: 1px solid color-mix(in oklab, var(--status-verified) 40%, transparent);
 }
 
 .patcher-editor-frame {
@@ -6242,16 +6547,17 @@ body.light-mode .right-panel-island {
   padding: 7px 12px;
   border-radius: 6px;
   border: none;
-  background-color: var(--accent-oxide);
+  background-color: var(--accent-color);
   color: #FFFFFF;
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
   transition: background-color var(--transition-fast), transform var(--transition-fast);
-  box-shadow: 0 2px 8px rgba(249, 115, 22, 0.3);
+  box-shadow: 0 2px 8px color-mix(in oklab, var(--accent-color) 32%, transparent);
 }
 
 .patcher-send-btn:hover {
   background-color: var(--accent-hover);
   transform: translateY(-1px);
 }
+

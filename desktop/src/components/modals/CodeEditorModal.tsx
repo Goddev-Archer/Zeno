@@ -3,6 +3,12 @@ import { Icon } from "@iconify/react";
 import Editor from "@monaco-editor/react";
 import { RecentFile } from "../../types";
 import { MarkdownReader } from "../common/MarkdownReader";
+import {
+  registerZenoMonacoThemes,
+  getZenoMonacoTheme,
+  ZenoEditorSettings,
+  DEFAULT_EDITOR_SETTINGS
+} from "../../utils/monacoThemes";
 
 interface CodeEditorModalProps {
   isEditorOpen: boolean;
@@ -15,6 +21,7 @@ interface CodeEditorModalProps {
   isRenaming: boolean;
   editorOutput: string;
   theme: "dark" | "light";
+  editorSettings?: ZenoEditorSettings;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
   onClose: () => void;
   setEditorWorkflowStep: (step: "select_action" | "input_filename" | "editor") => void;
@@ -46,6 +53,7 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({
   isRenaming,
   editorOutput,
   theme,
+  editorSettings = DEFAULT_EDITOR_SETTINGS,
   fileInputRef,
   onClose,
   setEditorWorkflowStep,
@@ -78,32 +86,7 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({
   }, [onClose, isRenaming]);
 
   const handleEditorBeforeMount = (monaco: any) => {
-    monaco.editor.defineTheme("zeno-dark-theme", {
-      base: "vs-dark",
-      inherit: true,
-      rules: [
-        { token: "comment", foreground: "6A9955" },
-        { token: "keyword", foreground: "569CD6" },
-        { token: "string", foreground: "CE9178" }
-      ],
-      colors: {
-        "editor.background": "#111214",
-        "editor.foreground": "#CCCCCC",
-        "editorGutter.background": "#111214",
-        "editor.lineHighlightBackground": "#1E1F22",
-        "editorCursor.foreground": "#00FF87"
-      }
-    });
-
-    monaco.editor.defineTheme("zeno-light-theme", {
-      base: "vs",
-      inherit: true,
-      rules: [],
-      colors: {
-        "editor.background": "#FFFFFF",
-        "editor.foreground": "#1C1C1E"
-      }
-    });
+    registerZenoMonacoThemes(monaco);
   };
 
   if (!isEditorOpen) return null;
@@ -208,6 +191,7 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({
                 style={{ width: "100%", margin: "16px 0", maxWidth: "none" }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     const input = e.currentTarget.value.trim() || "main.rs";
                     createNewWorkspaceFile(input);
                   }
@@ -252,6 +236,7 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({
                     onBlur={(e) => handleRenameFile(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                         handleRenameFile(e.currentTarget.value);
                       } else if (e.key === "Escape") {
                         setIsRenaming(false);
@@ -276,9 +261,9 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({
                     type="button"
                     onClick={() => setIsMarkdownPreview(!isMarkdownPreview)}
                     style={{
-                      background: isMarkdownPreview ? "rgba(56, 189, 248, 0.15)" : "#1E222D",
-                      border: isMarkdownPreview ? "1px solid #38BDF8" : "1px solid #2B303C",
-                      color: isMarkdownPreview ? "#38BDF8" : "#94A3B8",
+                      background: isMarkdownPreview ? "rgba(56, 189, 248, 0.15)" : "var(--bg-elevated)",
+                      border: isMarkdownPreview ? "1px solid #38BDF8" : "1px solid var(--border-color)",
+                      color: isMarkdownPreview ? "#38BDF8" : "var(--text-secondary)",
                       padding: "3px 8px",
                       borderRadius: "6px",
                       fontSize: "11px",
@@ -306,36 +291,39 @@ export const CodeEditorModal: React.FC<CodeEditorModalProps> = ({
                 <MarkdownReader
                   content={editorCode}
                   showCopyAll={false}
-                  style={{ height: "100%", border: "none", borderRadius: 0, backgroundColor: "#111214" }}
+                  style={{ height: "100%", border: "none", borderRadius: 0, backgroundColor: "var(--bg-island)" }}
                 />
               ) : (
                 <Editor
                   height="100%"
-                language={editorLanguage}
-                theme={theme === "light" ? "zeno-light-theme" : "zeno-dark-theme"}
-                beforeMount={handleEditorBeforeMount}
-                value={editorCode}
-                onChange={(val) => {
-                  setEditorCode(val || "");
-                  setIsEditorDirty(true);
-                }}
-                onMount={(_, monaco) => setupZenoIntelliSense(monaco)}
-                options={{
-                  minimap: { enabled: false },
-                  fontSize: 13,
-                  fontFamily: "var(--font-mono)",
-                  automaticLayout: true,
-                  quickSuggestions: { other: true, comments: true, strings: true },
-                  suggestOnTriggerCharacters: true,
-                  acceptSuggestionOnEnter: "on",
-                  tabCompletion: "on",
-                  snippetSuggestions: "top",
-                  wordBasedSuggestions: "allDocuments",
-                  parameterHints: { enabled: true }
-                }}
-              />
-            )}
-          </div>
+                  language={editorLanguage}
+                  theme={getZenoMonacoTheme(theme)}
+                  beforeMount={handleEditorBeforeMount}
+                  value={editorCode}
+                  onChange={(val) => {
+                    setEditorCode(val || "");
+                    setIsEditorDirty(true);
+                  }}
+                  onMount={(_, monaco) => setupZenoIntelliSense(monaco)}
+                  options={{
+                    minimap: { enabled: editorSettings.minimap },
+                    fontSize: editorSettings.fontSize,
+                    tabSize: editorSettings.tabSize,
+                    fontFamily: editorSettings.fontFamily,
+                    fontLigatures: editorSettings.fontLigatures,
+                    wordWrap: editorSettings.wordWrap,
+                    automaticLayout: true,
+                    quickSuggestions: { other: true, comments: true, strings: true },
+                    suggestOnTriggerCharacters: true,
+                    acceptSuggestionOnEnter: "on",
+                    tabCompletion: "on",
+                    snippetSuggestions: "top",
+                    wordBasedSuggestions: "allDocuments",
+                    parameterHints: { enabled: true }
+                  }}
+                />
+              )}
+            </div>
 
             <footer className="editor-modal-toolbar">
               <button className="editor-toolbar-btn primary btn-run" onClick={handleEditorRun} title="Ausführen">

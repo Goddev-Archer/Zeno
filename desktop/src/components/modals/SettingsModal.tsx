@@ -4,6 +4,18 @@ import { UserIdentity } from "../../types";
 import { signAuthChallenge, verifyAuthSignature, exportNativeTextFile } from "../../services/cryptoService";
 import { AudioSettingsTab } from "../voice/AudioSettingsTab";
 import Editor from "@monaco-editor/react";
+import {
+  registerZenoMonacoThemes,
+  getZenoMonacoTheme,
+  ZenoEditorSettings,
+  DEFAULT_EDITOR_SETTINGS
+} from "../../utils/monacoThemes";
+import {
+  ZENO_THEME_PRESETS,
+  ZenoThemePreset,
+  ZenoUiPreferences,
+  DEFAULT_UI_PREFERENCES
+} from "../../utils/appearancePresets";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -29,6 +41,11 @@ interface SettingsModalProps {
   canvasColor: string;
   glowColor: string;
   theme: "dark" | "light";
+  setTheme?: (theme: "dark" | "light") => void;
+  uiPreferences?: ZenoUiPreferences;
+  onUpdateUiPreferences?: (prefs: ZenoUiPreferences) => void;
+  editorSettings?: ZenoEditorSettings;
+  onUpdateEditorSettings?: (settings: ZenoEditorSettings) => void;
   lightPresets: Array<{ color: string; title: string }>;
   darkPresets: Array<{ color: string; title: string }>;
   editorRuntimes: Record<string, "installed" | "not_installed" | "installing">;
@@ -94,6 +111,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   canvasColor,
   glowColor,
   theme,
+  setTheme,
+  uiPreferences = DEFAULT_UI_PREFERENCES,
+  onUpdateUiPreferences,
+  editorSettings = DEFAULT_EDITOR_SETTINGS,
+  onUpdateEditorSettings,
   lightPresets,
   darkPresets,
   editorRuntimes,
@@ -140,10 +162,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [themeCustomMode, setThemeCustomMode] = React.useState<"simplified" | "professional">("simplified");
 
   const [accentColor, setAccentColor] = React.useState<string>(() => {
-    return localStorage.getItem("zeno_theme_accent_color") || "#00FF87";
+    return localStorage.getItem("zeno_theme_accent_color") || "#F97316";
   });
   const [fontFamily, setFontFamily] = React.useState<string>(() => {
-    return localStorage.getItem("zeno_theme_font_family") || "'Inter', sans-serif";
+    return localStorage.getItem("zeno_theme_font_family") || "'Noto Sans Variable', 'Inter Variable', sans-serif";
   });
   const [buttonRadius, setButtonRadius] = React.useState<string>(() => {
     return localStorage.getItem("zeno_theme_button_radius") || "6px";
@@ -153,7 +175,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   });
   const [islandOpacity, setIslandOpacity] = React.useState<number>(() => {
     const saved = localStorage.getItem("zeno_theme_island_opacity");
-    return saved ? parseFloat(saved) : 0.75;
+    return saved ? parseFloat(saved) : 0.88;
   });
   const [islandBlur, setIslandBlur] = React.useState<number>(() => {
     const saved = localStorage.getItem("zeno_theme_island_blur");
@@ -165,17 +187,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
    LAYER 1: THEME TOKENS & CSS VARIABLES
    ============================================================ */
 :root {
-  --accent-color: #00FF87;
-  --accent-hover: #00E67A;
-  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
+  --accent-color: #F97316;
+  --accent-oxide: #F97316;
+  --font-ui: 'Noto Sans Variable', 'Inter Variable', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'Fira Code Variable', monospace;
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 12px;
-  --island-bg: rgba(35, 37, 42, 0.75);
+  --island-bg: color-mix(in oklab, var(--bg-island) 88%, transparent);
   --island-blur: 14px;
-  --island-border: rgba(255, 255, 255, 0.08);
-  --glow-color-1: rgba(0, 255, 135, 0.15);
+  --island-border: var(--border-island);
 }`,
     "floating-islands.css": `/* ============================================================
    LAYER 2: FLOATING ISLANDS & GLASSMORPHISM
@@ -187,17 +208,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 .zeno-dashboard section,
 .dashboard-island,
 .zeno-dashboard .glass-card {
-  background: var(--island-bg, rgba(35, 37, 42, 0.75)) !important;
+  background: var(--island-bg, var(--bg-island)) !important;
   backdrop-filter: blur(var(--island-blur, 14px)) !important;
-  border: 1px solid var(--island-border, rgba(255, 255, 255, 0.08)) !important;
-  border-radius: var(--radius-lg, 12px) !important;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.28) !important;
+  border: 1px solid var(--island-border, var(--border-island)) !important;
+  border-radius: var(--island-radius, 12px) !important;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.22) !important;
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 
 .zeno-dashboard section:hover,
 .dashboard-island:hover {
-  box-shadow: 0 12px 38px rgba(0, 0, 0, 0.38) !important;
+  box-shadow: 0 12px 38px rgba(0, 0, 0, 0.3) !important;
 }`,
     "buttons-controls.css": `/* ============================================================
    LAYER 3: BUTTONS, INPUTS & ERGONOMIC SCROLLBARS
@@ -206,28 +227,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 button.settings-btn,
 .editor-toolbar-btn {
   border-radius: var(--radius-md, 6px);
-  transition: all 0.15s ease-in-out;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .settings-btn.primary {
-  background-color: var(--accent-color, #00FF87) !important;
-  color: #08090C !important;
+  background-color: var(--accent-color, #F97316) !important;
+  color: #FFFFFF !important;
   font-weight: 700 !important;
-}
-
-/* Ergonomic Scrollbars */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
-  border-radius: 99px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--accent-color, #00FF87);
 }`,
     "monaco-ide.css": `/* ============================================================
    LAYER 4: MONACO IDE SURFACE & WORKBENCH
@@ -239,11 +245,6 @@ button.settings-btn,
 .monaco-editor,
 .monaco-editor .overflow-guard {
   border-radius: var(--radius-md, 6px);
-}
-
-.monaco-editor .current-line {
-  border: none !important;
-  background-color: rgba(255, 255, 255, 0.04) !important;
 }`
   };
 
@@ -295,7 +296,8 @@ button.settings-btn,
     newRadius: string,
     newScrollbar: string,
     newOpacity: number,
-    newBlur: number
+    newBlur: number,
+    presetOverride?: ZenoThemePreset
   ) => {
     setAccentColor(newAccent);
     setFontFamily(newFont);
@@ -311,23 +313,32 @@ button.settings-btn,
     localStorage.setItem("zeno_theme_island_opacity", newOpacity.toString());
     localStorage.setItem("zeno_theme_island_blur", newBlur.toString());
 
-    const scrollbarWidth = newScrollbar === "narrow" ? "3px" : newScrollbar === "minimal" ? "4px" : "6px";
+    const opacityPct = Math.round(newOpacity * 100);
+    const stdScrollbarWidth = newScrollbar === "narrow" ? "thin" : newScrollbar === "minimal" ? "thin" : "auto";
+    const webkitScrollbarPx = newScrollbar === "narrow" ? "4px" : newScrollbar === "minimal" ? "6px" : "8px";
+
+    const presetPaletteCss = presetOverride
+      ? `\n[data-theme="${presetOverride.mode}"] {\n  --bg-canvas: ${presetOverride.canvasColor};\n  --bg-island: ${presetOverride.islandColor};\n  --bg-island-alt: ${presetOverride.islandAltColor};\n  --bg-elevated: ${presetOverride.elevatedColor};\n  --border-island: ${presetOverride.borderColor};\n  --text-primary: ${presetOverride.textPrimary};\n  --text-secondary: ${presetOverride.textSecondary};\n}`
+      : "";
+
+    // Note: --island-bg derives dynamically from var(--bg-island) via color-mix()
+    // so Light Mode (Warm Parchment) is never overwritten with a hardcoded dark RGBA.
     const updatedVariables = `/* ============================================================
    LAYER 1: THEME TOKENS & CSS VARIABLES (GENERATED)
    ============================================================ */
 :root {
   --accent-color: ${newAccent};
-  --accent-hover: ${newAccent};
+  --accent-oxide: ${newAccent};
   --font-ui: ${newFont};
-  --font-mono: 'JetBrains Mono', monospace;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', 'Fira Code Variable', monospace;
   --radius-sm: ${parseInt(newRadius, 10) > 4 ? "4px" : "2px"};
   --radius-md: ${newRadius};
   --radius-lg: ${parseInt(newRadius, 10) >= 12 ? newRadius : "10px"};
-  --island-bg: rgba(35, 37, 42, ${newOpacity});
+  --island-bg: color-mix(in oklab, var(--bg-island) ${opacityPct}%, transparent);
   --island-blur: ${newBlur}px;
-  --island-border: rgba(255, 255, 255, 0.08);
-  --glow-color-1: ${newAccent}26;
-}`;
+  --island-border: var(--border-island);
+  --glow-color-1: color-mix(in oklab, ${newAccent} 16%, transparent);
+}${presetPaletteCss}`;
 
     const updatedButtons = `/* ============================================================
    LAYER 3: BUTTONS, INPUTS & ERGONOMIC SCROLLBARS (GENERATED)
@@ -336,27 +347,28 @@ button.settings-btn,
 button.settings-btn,
 .editor-toolbar-btn {
   border-radius: ${newRadius};
-  transition: all 0.15s ease-in-out;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .settings-btn.primary {
   background-color: ${newAccent} !important;
-  color: #08090C !important;
+  color: #FFFFFF !important;
   font-weight: 700 !important;
 }
 
-::-webkit-scrollbar {
-  width: ${scrollbarWidth};
-  height: ${scrollbarWidth};
+* {
+  scrollbar-width: ${stdScrollbarWidth};
 }
 
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
-  border-radius: 99px;
-}
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
 
-::-webkit-scrollbar-thumb:hover {
-  background: ${newAccent};
+  ::-webkit-scrollbar {
+    width: ${webkitScrollbarPx};
+    height: ${webkitScrollbarPx};
+  }
 }`;
 
     const newLayers = {
@@ -366,6 +378,27 @@ button.settings-btn,
     };
     setThemeLayers(newLayers);
     applyAllLayers(newLayers);
+  };
+
+  const handleApplyPreset = (preset: ZenoThemePreset) => {
+    setTheme?.(preset.mode);
+    setCanvasColor(preset.canvasColor);
+    setGlowColor(preset.glowColor);
+    onUpdateUiPreferences?.({
+      ...uiPreferences,
+      presetId: preset.id,
+      islandRadius: preset.islandRadius
+    });
+    handleSimplifiedChange(
+      preset.accentColor,
+      fontFamily,
+      preset.buttonRadius,
+      scrollbarStyle,
+      preset.islandOpacity,
+      preset.islandBlur,
+      preset
+    );
+    showToast(`✓ Theme-Preset "${preset.name}" aktiviert`);
   };
 
   const handleExportTheme = async () => {
@@ -384,6 +417,8 @@ button.settings-btn,
         canvasColor,
         glowColor
       },
+      uiPreferences,
+      editorSettings,
       layers: themeLayers
     };
     const content = JSON.stringify(expthemeData, null, 2);
@@ -415,6 +450,12 @@ button.settings-btn,
           if (parsed.simplified.islandOpacity) setIslandOpacity(parsed.simplified.islandOpacity);
           if (parsed.simplified.islandBlur) setIslandBlur(parsed.simplified.islandBlur);
         }
+        if (parsed.uiPreferences && onUpdateUiPreferences) {
+          onUpdateUiPreferences({ ...DEFAULT_UI_PREFERENCES, ...parsed.uiPreferences });
+        }
+        if (parsed.editorSettings && onUpdateEditorSettings) {
+          onUpdateEditorSettings({ ...DEFAULT_EDITOR_SETTINGS, ...parsed.editorSettings });
+        }
         showToast("✓ .exptheme Theme erfolgreich importiert und angewendet! 🎨");
       } catch (err: any) {
         showToast(`Ungültiges Theme-Format: ${err?.message || err}`);
@@ -428,13 +469,19 @@ button.settings-btn,
 
   const handleResetTheme = () => {
     setThemeLayers(DEFAULT_THEME_LAYERS);
-    applyAllLayers(DEFAULT_THEME_LAYERS);
-    setAccentColor("#00FF87");
-    setFontFamily("'Inter', sans-serif");
+    const liveTag = document.getElementById("zeno-custom-theme-live");
+    if (liveTag) liveTag.remove();
+    setAccentColor("#F97316");
+    setFontFamily("'Noto Sans Variable', 'Inter Variable', sans-serif");
     setButtonRadius("6px");
     setScrollbarStyle("standard");
-    setIslandOpacity(0.75);
+    setIslandOpacity(0.88);
     setIslandBlur(14);
+    setTheme?.("dark");
+    setCanvasColor("#08080B");
+    setGlowColor("#38BDF8");
+    onUpdateUiPreferences?.({ ...DEFAULT_UI_PREFERENCES });
+    onUpdateEditorSettings?.({ ...DEFAULT_EDITOR_SETTINGS });
     localStorage.removeItem("zeno_custom_theme_layers");
     localStorage.removeItem("zeno_theme_accent_color");
     localStorage.removeItem("zeno_theme_font_family");
@@ -442,7 +489,7 @@ button.settings-btn,
     localStorage.removeItem("zeno_theme_scrollbar_style");
     localStorage.removeItem("zeno_theme_island_opacity");
     localStorage.removeItem("zeno_theme_island_blur");
-    showToast("Theme auf Werkseinstellungen zurückgesetzt ↺");
+    showToast("Theme & Editor-Einstellungen auf Standard zurückgesetzt ↺");
   };
 
   if (!isOpen) return null;
@@ -1120,17 +1167,362 @@ button.settings-btn,
 
                 {/* --- MODE 1: VEREINFACHT --- */}
                 {themeCustomMode === "simplified" && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
+                    {/* 1. Kuratierte One-Click Theme-Presets */}
+                    <div className="settings-form-group">
+                      <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <span>Kuratierte Theme-Presets (One-Click)</span>
+                        <span style={{ fontSize: "10px", color: "var(--text-muted)", fontWeight: 500 }}>
+                          Aktiv: {theme === "light" ? "Light Mode" : "Dark Mode"}
+                        </span>
+                      </label>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "10px", marginTop: "8px" }}>
+                        {ZENO_THEME_PRESETS.map((preset) => {
+                          const isSelected = uiPreferences.presetId === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => handleApplyPreset(preset)}
+                              style={{
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: "8px",
+                                padding: "10px",
+                                borderRadius: "10px",
+                                backgroundColor: preset.canvasColor,
+                                border: isSelected ? `2px solid ${preset.accentColor}` : `1px solid ${preset.borderColor}`,
+                                cursor: "pointer",
+                                textAlign: "left",
+                                transition: "transform 0.14s ease, border-color 0.14s ease",
+                                boxShadow: isSelected ? `0 0 0 2px ${preset.accentColor}33` : "none"
+                              }}
+                            >
+                              {/* Mini Island Swatch */}
+                              <div
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: "5px",
+                                  padding: "6px 8px",
+                                  borderRadius: "6px",
+                                  backgroundColor: preset.islandColor,
+                                  border: `1px solid ${preset.borderColor}`
+                                }}
+                              >
+                                <span style={{ width: "10px", height: "10px", borderRadius: "50%", backgroundColor: preset.accentColor, flexShrink: 0 }} />
+                                <span style={{ width: "10px", height: "10px", borderRadius: "50%", backgroundColor: preset.glowColor, flexShrink: 0 }} />
+                                <span style={{ flex: 1, height: "4px", borderRadius: "99px", backgroundColor: preset.textSecondary, opacity: 0.45 }} />
+                                <span
+                                  style={{
+                                    fontSize: "9px",
+                                    fontWeight: 700,
+                                    color: preset.textSecondary,
+                                    textTransform: "uppercase"
+                                  }}
+                                >
+                                  {preset.mode}
+                                </span>
+                              </div>
+                              <div>
+                                <div style={{ fontSize: "12px", fontWeight: 700, color: preset.textPrimary }}>
+                                  {preset.name}
+                                </div>
+                                <div style={{ fontSize: "10px", color: preset.textSecondary, marginTop: "2px" }}>
+                                  {preset.subtitle}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 2. Live-Vorschau */}
+                    <div className="settings-form-group">
+                      <label>Live-Vorschau</label>
+                      <div
+                        style={{
+                          marginTop: "6px",
+                          padding: `${Math.max(8, uiPreferences.islandGap)}px`,
+                          borderRadius: `${uiPreferences.islandRadius}px`,
+                          backgroundColor: canvasColor,
+                          backgroundImage: `radial-gradient(circle at 25% 25%, ${accentColor}22 0%, ${glowColor}18 45%, transparent 80%)`,
+                          border: "1px solid var(--border-island)",
+                          display: "grid",
+                          gridTemplateColumns: "110px 1fr",
+                          gap: `${uiPreferences.islandGap}px`,
+                          fontFamily: fontFamily
+                        }}
+                      >
+                        {/* Mini Sidebar Island */}
+                        <div
+                          style={{
+                            background: `color-mix(in oklab, var(--bg-island) ${Math.round(islandOpacity * 100)}%, transparent)`,
+                            backdropFilter: glassmorphism ? `blur(${islandBlur}px)` : "none",
+                            border: "1px solid var(--border-island)",
+                            borderRadius: `${uiPreferences.islandRadius}px`,
+                            padding: uiPreferences.density === "compact" ? "6px" : uiPreferences.density === "comfortable" ? "11px" : "8px",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "5px"
+                          }}
+                        >
+                          <div style={{ fontSize: "10px", fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase" }}>Kanäle</div>
+                          <div style={{ fontSize: "11px", fontWeight: 700, color: accentColor, background: `${accentColor}1F`, padding: "3px 6px", borderRadius: buttonRadius }}>
+                            # allgemein
+                          </div>
+                          <div style={{ fontSize: "11px", color: "var(--text-secondary)", padding: "3px 6px" }}>
+                            # rust-core
+                          </div>
+                        </div>
+
+                        {/* Mini Chat & Code Island */}
+                        <div
+                          style={{
+                            background: `color-mix(in oklab, var(--bg-island) ${Math.round(islandOpacity * 100)}%, transparent)`,
+                            backdropFilter: glassmorphism ? `blur(${islandBlur}px)` : "none",
+                            border: "1px solid var(--border-island)",
+                            borderRadius: `${uiPreferences.islandRadius}px`,
+                            padding: uiPreferences.density === "compact" ? "7px 10px" : uiPreferences.density === "comfortable" ? "12px 14px" : "9px 12px",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "6px"
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                            <span style={{ fontSize: "11px", fontWeight: 700, color: "var(--text-primary)" }}>CipherNaut</span>
+                            <span style={{ fontSize: "10px", color: "var(--text-muted)", fontFamily: "var(--font-mono)" }}>E2EE • Lokal</span>
+                          </div>
+                          <div style={{ fontSize: `${uiPreferences.chatFontSize}px`, color: "var(--text-primary)", lineHeight: 1.45 }}>
+                            Lokale Fonts &amp; reaktive Design-Tokens aktiv!
+                          </div>
+                          <div
+                            style={{
+                              fontFamily: editorSettings.fontFamily,
+                              fontSize: `${Math.max(10, editorSettings.fontSize - 1)}px`,
+                              fontVariantLigatures: editorSettings.fontLigatures ? "normal" : "none",
+                              backgroundColor: "var(--bg-elevated)",
+                              border: "1px solid var(--border-island)",
+                              borderRadius: "6px",
+                              padding: "5px 8px",
+                              color: "var(--text-secondary)"
+                            }}
+                          >
+                            <span style={{ color: accentColor, fontWeight: 700 }}>fn</span> verify(key: &amp;[u8]) -&gt; <span style={{ color: glowColor }}>bool</span> {"{ true }"}
+                          </div>
+                          <div style={{ display: "flex", justifyContent: "flex-end", gap: "6px" }}>
+                            <span
+                              style={{
+                                fontSize: "10px",
+                                fontWeight: 700,
+                                padding: "3px 9px",
+                                borderRadius: buttonRadius,
+                                backgroundColor: accentColor,
+                                color: "#FFFFFF"
+                              }}
+                            >
+                              Patch senden
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 3. Reaktive Design-Tokens (Density, Chat-Font-Size, Island Gap/Radius, Reduced Motion) */}
+                    <div className="settings-form-group" style={{ background: "var(--bg-island-alt)", border: "1px solid var(--border-island)", borderRadius: "10px", padding: "12px" }}>
+                      <label style={{ marginBottom: "8px", display: "block" }}>Layout-Dichte &amp; Reaktive Design-Tokens</label>
+
+                      <div style={{ display: "flex", gap: "8px", marginBottom: "12px" }}>
+                        {[
+                          { id: "compact" as const, label: "Kompakt" },
+                          { id: "standard" as const, label: "Standard" },
+                          { id: "comfortable" as const, label: "Komfortabel" }
+                        ].map((d) => (
+                          <button
+                            key={d.id}
+                            type="button"
+                            onClick={() => onUpdateUiPreferences?.({ ...uiPreferences, density: d.id })}
+                            style={{
+                              flex: 1,
+                              padding: "7px 10px",
+                              borderRadius: "6px",
+                              backgroundColor: uiPreferences.density === d.id ? `${accentColor}22` : "var(--bg-island)",
+                              border: uiPreferences.density === d.id ? `1px solid ${accentColor}` : "1px solid var(--border-island)",
+                              color: uiPreferences.density === d.id ? accentColor : "var(--text-primary)",
+                              fontSize: "11px",
+                              fontWeight: uiPreferences.density === d.id ? 700 : 500,
+                              cursor: "pointer"
+                            }}
+                          >
+                            {d.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "12px" }}>
+                        <div>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", marginBottom: "4px" }}>
+                            <span>Chat-Schriftgröße</span>
+                            <span style={{ fontWeight: 700, color: accentColor }}>{uiPreferences.chatFontSize}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="11"
+                            max="18"
+                            step="1"
+                            value={uiPreferences.chatFontSize}
+                            onChange={(e) => onUpdateUiPreferences?.({ ...uiPreferences, chatFontSize: parseInt(e.target.value, 10) })}
+                            style={{ width: "100%", cursor: "pointer" }}
+                          />
+                        </div>
+
+                        <div>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", marginBottom: "4px" }}>
+                            <span>Insel-Abstand</span>
+                            <span style={{ fontWeight: 700, color: accentColor }}>{uiPreferences.islandGap}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="4"
+                            max="16"
+                            step="2"
+                            value={uiPreferences.islandGap}
+                            onChange={(e) => onUpdateUiPreferences?.({ ...uiPreferences, islandGap: parseInt(e.target.value, 10) })}
+                            style={{ width: "100%", cursor: "pointer" }}
+                          />
+                        </div>
+
+                        <div>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", marginBottom: "4px" }}>
+                            <span>Insel-Rundung</span>
+                            <span style={{ fontWeight: 700, color: accentColor }}>{uiPreferences.islandRadius}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="4"
+                            max="20"
+                            step="2"
+                            value={uiPreferences.islandRadius}
+                            onChange={(e) => onUpdateUiPreferences?.({ ...uiPreferences, islandRadius: parseInt(e.target.value, 10) })}
+                            style={{ width: "100%", cursor: "pointer" }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="switch-control" style={{ marginTop: "12px" }}>
+                        <span>Bewegungen reduzieren (Reduced Motion)</span>
+                        <label className="switch">
+                          <input
+                            type="checkbox"
+                            checked={uiPreferences.reducedMotion}
+                            onChange={(e) => onUpdateUiPreferences?.({ ...uiPreferences, reducedMotion: e.target.checked })}
+                          />
+                          <span className="slider" />
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* 4. Globale Monaco-Editor-Einstellungen (auch für In-Chat-Editor) */}
+                    <div className="settings-form-group" style={{ background: "var(--bg-island-alt)", border: "1px solid var(--border-island)", borderRadius: "10px", padding: "12px" }}>
+                      <label style={{ marginBottom: "8px", display: "block" }}>Globale Monaco-Editor-Einstellungen (IDE &amp; In-Chat-Patcher)</label>
+
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "10px" }}>
+                        <div>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", marginBottom: "4px" }}>
+                            <span>Editor-Schriftgröße</span>
+                            <span style={{ fontWeight: 700, color: accentColor }}>{editorSettings.fontSize}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="10"
+                            max="22"
+                            step="1"
+                            value={editorSettings.fontSize}
+                            onChange={(e) => onUpdateEditorSettings?.({ ...editorSettings, fontSize: parseInt(e.target.value, 10) })}
+                            style={{ width: "100%", cursor: "pointer" }}
+                          />
+                        </div>
+
+                        <div>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", marginBottom: "4px" }}>
+                            <span>Tab-Größe (Einrückung)</span>
+                            <span style={{ fontWeight: 700, color: accentColor }}>{editorSettings.tabSize} Spaces</span>
+                          </div>
+                          <div style={{ display: "flex", gap: "6px" }}>
+                            {[2, 4].map((spaces) => (
+                              <button
+                                key={spaces}
+                                type="button"
+                                onClick={() => onUpdateEditorSettings?.({ ...editorSettings, tabSize: spaces })}
+                                style={{
+                                  flex: 1,
+                                  padding: "4px 8px",
+                                  borderRadius: "5px",
+                                  backgroundColor: editorSettings.tabSize === spaces ? `${accentColor}22` : "var(--bg-island)",
+                                  border: editorSettings.tabSize === spaces ? `1px solid ${accentColor}` : "1px solid var(--border-island)",
+                                  color: editorSettings.tabSize === spaces ? accentColor : "var(--text-primary)",
+                                  fontSize: "11px",
+                                  fontWeight: 600,
+                                  cursor: "pointer"
+                                }}
+                              >
+                                {spaces} Spaces
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "8px" }}>
+                        <div className="switch-control">
+                          <span>Font-Ligaturen (=&gt;, !=)</span>
+                          <label className="switch">
+                            <input
+                              type="checkbox"
+                              checked={editorSettings.fontLigatures}
+                              onChange={(e) => onUpdateEditorSettings?.({ ...editorSettings, fontLigatures: e.target.checked })}
+                            />
+                            <span className="slider" />
+                          </label>
+                        </div>
+
+                        <div className="switch-control">
+                          <span>Word-Wrap (Umbruch)</span>
+                          <label className="switch">
+                            <input
+                              type="checkbox"
+                              checked={editorSettings.wordWrap === "on"}
+                              onChange={(e) => onUpdateEditorSettings?.({ ...editorSettings, wordWrap: e.target.checked ? "on" : "off" })}
+                            />
+                            <span className="slider" />
+                          </label>
+                        </div>
+
+                        <div className="switch-control">
+                          <span>Minimap anzeigen</span>
+                          <label className="switch">
+                            <input
+                              type="checkbox"
+                              checked={editorSettings.minimap}
+                              onChange={(e) => onUpdateEditorSettings?.({ ...editorSettings, minimap: e.target.checked })}
+                            />
+                            <span className="slider" />
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Akzentfarbe Presets & Custom */}
                     <div className="settings-form-group">
                       <label>Akzent- &amp; Highlightfarbe</label>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginTop: "6px" }}>
                         {[
+                          { color: "#F97316", label: "Oxide Orange" },
                           { color: "#00FF87", label: "Zeno Neon" },
-                          { color: "#38BDF8", label: "Cyber Sky" },
+                          { color: "#38BDF8", label: "Relay Sky" },
                           { color: "#3574F0", label: "JetBrains" },
                           { color: "#A855F7", label: "Cyber Purple" },
-                          { color: "#F59E0B", label: "Amber Flame" },
                           { color: "#F43F5E", label: "Neo Crimson" }
                         ].map((p) => (
                           <button
@@ -1141,12 +1533,12 @@ button.settings-btn,
                               display: "flex",
                               alignItems: "center",
                               gap: "6px",
-                              backgroundColor: accentColor === p.color ? "rgba(255,255,255,0.12)" : "#18191B",
-                              border: accentColor === p.color ? `2px solid ${p.color}` : "1px solid rgba(255,255,255,0.08)",
+                              backgroundColor: accentColor === p.color ? `${p.color}22` : "var(--bg-island-alt)",
+                              border: accentColor === p.color ? `2px solid ${p.color}` : "1px solid var(--border-island)",
                               borderRadius: "6px",
                               padding: "5px 10px",
                               cursor: "pointer",
-                              color: "#DFE1E5",
+                              color: "var(--text-primary)",
                               fontSize: "11px",
                               fontWeight: "600"
                             }}
@@ -1167,15 +1559,15 @@ button.settings-btn,
                       </div>
                     </div>
 
-                    {/* Schriftarten / Typography */}
+                    {/* Schriftarten / Typography (Lokale Variable Fonts) */}
                     <div className="settings-form-group">
-                      <label>Benutzeroberflächen-Schriftart (Font Family)</label>
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "8px", marginTop: "6px" }}>
+                      <label>Benutzeroberflächen-Schriftart (Lokal / Offline)</label>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: "8px", marginTop: "6px" }}>
                         {[
-                          { id: "'Inter', sans-serif", label: "Inter (Zeno Standard)" },
-                          { id: "'JetBrains Mono', monospace", label: "JetBrains Mono" },
-                          { id: "'Fira Code', monospace", label: "Fira Code" },
-                          { id: "'Roboto', sans-serif", label: "Roboto Clean" },
+                          { id: "'Noto Sans Variable', 'Inter Variable', sans-serif", label: "Noto Sans (Standard)" },
+                          { id: "'Inter Variable', 'Noto Sans Variable', sans-serif", label: "Inter Variable" },
+                          { id: "'JetBrains Mono Variable', monospace", label: "JetBrains Mono" },
+                          { id: "'Fira Code Variable', monospace", label: "Fira Code" },
                           { id: "system-ui, sans-serif", label: "System UI (Native)" }
                         ].map((f) => (
                           <button
@@ -1184,10 +1576,10 @@ button.settings-btn,
                             onClick={() => handleSimplifiedChange(accentColor, f.id, buttonRadius, scrollbarStyle, islandOpacity, islandBlur)}
                             style={{
                               padding: "7px 10px",
-                              backgroundColor: fontFamily === f.id ? "rgba(0,255,135,0.12)" : "#18191B",
-                              border: fontFamily === f.id ? "1px solid #00FF87" : "1px solid rgba(255,255,255,0.06)",
+                              backgroundColor: fontFamily === f.id ? `${accentColor}22` : "var(--bg-island-alt)",
+                              border: fontFamily === f.id ? `1px solid ${accentColor}` : "1px solid var(--border-island)",
                               borderRadius: "6px",
-                              color: fontFamily === f.id ? "#00FF87" : "#DFE1E5",
+                              color: fontFamily === f.id ? accentColor : "var(--text-primary)",
                               fontSize: "11px",
                               fontFamily: f.id,
                               cursor: "pointer",
@@ -1218,10 +1610,10 @@ button.settings-btn,
                             style={{
                               flex: 1,
                               padding: "7px 10px",
-                              backgroundColor: buttonRadius === r.id ? "rgba(0,255,135,0.12)" : "#18191B",
-                              border: buttonRadius === r.id ? "1px solid #00FF87" : "1px solid rgba(255,255,255,0.06)",
+                              backgroundColor: buttonRadius === r.id ? `${accentColor}22` : "var(--bg-island-alt)",
+                              border: buttonRadius === r.id ? `1px solid ${accentColor}` : "1px solid var(--border-island)",
                               borderRadius: r.id === "99px" ? "20px" : r.id,
-                              color: buttonRadius === r.id ? "#00FF87" : "#DFE1E5",
+                              color: buttonRadius === r.id ? accentColor : "var(--text-primary)",
                               fontSize: "11px",
                               cursor: "pointer",
                               fontWeight: buttonRadius === r.id ? "700" : "500"
@@ -1238,9 +1630,9 @@ button.settings-btn,
                       <label>Scrollbar-Design</label>
                       <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "6px" }}>
                         {[
-                          { id: "standard", label: "Standard (6px Abgerundet)" },
-                          { id: "narrow", label: "Ultra-Schmal (3px Minimal)" },
-                          { id: "minimal", label: "Dezent (4px)" }
+                          { id: "standard", label: "Standard (Auto)" },
+                          { id: "narrow", label: "Schmal (Thin)" },
+                          { id: "minimal", label: "Dezent (Thin)" }
                         ].map((s) => (
                           <button
                             key={s.id}
@@ -1249,10 +1641,10 @@ button.settings-btn,
                             style={{
                               flex: 1,
                               padding: "7px 10px",
-                              backgroundColor: scrollbarStyle === s.id ? "rgba(0,255,135,0.12)" : "#18191B",
-                              border: scrollbarStyle === s.id ? "1px solid #00FF87" : "1px solid rgba(255,255,255,0.06)",
+                              backgroundColor: scrollbarStyle === s.id ? `${accentColor}22` : "var(--bg-island-alt)",
+                              border: scrollbarStyle === s.id ? `1px solid ${accentColor}` : "1px solid var(--border-island)",
                               borderRadius: "6px",
-                              color: scrollbarStyle === s.id ? "#00FF87" : "#DFE1E5",
+                              color: scrollbarStyle === s.id ? accentColor : "var(--text-primary)",
                               fontSize: "11px",
                               cursor: "pointer",
                               fontWeight: scrollbarStyle === s.id ? "700" : "500"
@@ -1283,7 +1675,7 @@ button.settings-btn,
                         <div>
                           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", marginBottom: "4px" }}>
                             <span>Karten-Deckkraft (Inseln)</span>
-                            <span style={{ fontWeight: "700", color: "#00FF87" }}>{Math.round(islandOpacity * 100)}%</span>
+                            <span style={{ fontWeight: "700", color: accentColor }}>{Math.round(islandOpacity * 100)}%</span>
                           </div>
                           <input
                             type="range"
@@ -1292,13 +1684,13 @@ button.settings-btn,
                             step="0.05"
                             value={islandOpacity}
                             onChange={(e) => handleSimplifiedChange(accentColor, fontFamily, buttonRadius, scrollbarStyle, parseFloat(e.target.value), islandBlur)}
-                            style={{ width: "100%", accentColor: "#00FF87", cursor: "pointer" }}
+                            style={{ width: "100%", cursor: "pointer" }}
                           />
                         </div>
                         <div>
                           <div style={{ display: "flex", justifyContent: "space-between", fontSize: "11px", marginBottom: "4px" }}>
                             <span>Milchglas-Unschärfe (Blur)</span>
-                            <span style={{ fontWeight: "700", color: "#38BDF8" }}>{islandBlur}px</span>
+                            <span style={{ fontWeight: "700", color: glowColor }}>{islandBlur}px</span>
                           </div>
                           <input
                             type="range"
@@ -1307,7 +1699,7 @@ button.settings-btn,
                             step="2"
                             value={islandBlur}
                             onChange={(e) => handleSimplifiedChange(accentColor, fontFamily, buttonRadius, scrollbarStyle, islandOpacity, parseInt(e.target.value, 10))}
-                            style={{ width: "100%", accentColor: "#38BDF8", cursor: "pointer" }}
+                            style={{ width: "100%", cursor: "pointer" }}
                           />
                         </div>
                       </div>
@@ -1390,10 +1782,10 @@ button.settings-btn,
                             alignItems: "center",
                             gap: "6px",
                             padding: "5px 10px",
-                            backgroundColor: activeThemeLayer === layer.id ? "#1E222D" : "#111319",
-                            border: activeThemeLayer === layer.id ? "1px solid #38BDF8" : "1px solid rgba(255,255,255,0.06)",
+                            backgroundColor: activeThemeLayer === layer.id ? "var(--bg-elevated)" : "var(--bg-island-alt)",
+                            border: activeThemeLayer === layer.id ? "1px solid var(--accent-relay)" : "1px solid var(--border-island)",
                             borderRadius: "6px",
-                            color: activeThemeLayer === layer.id ? "#38BDF8" : "#94A3B8",
+                            color: activeThemeLayer === layer.id ? "var(--accent-relay)" : "var(--text-secondary)",
                             fontSize: "11px",
                             fontFamily: "var(--font-mono)",
                             cursor: "pointer",
@@ -1409,24 +1801,24 @@ button.settings-btn,
                     {/* Monaco Editor Instance */}
                     <div
                       style={{
-                        border: "1px solid #1E222D",
+                        border: "1px solid var(--border-island)",
                         borderRadius: "8px",
                         overflow: "hidden",
-                        backgroundColor: "#18191B"
+                        backgroundColor: "var(--bg-island)"
                       }}
                     >
                       <div
                         style={{
-                          backgroundColor: "#111319",
+                          backgroundColor: "var(--bg-elevated)",
                           padding: "6px 12px",
-                          borderBottom: "1px solid #1E222D",
+                          borderBottom: "1px solid var(--border-island)",
                           display: "flex",
                           justifyContent: "space-between",
                           alignItems: "center",
                           fontSize: "11px"
                         }}
                       >
-                        <span style={{ fontFamily: "var(--font-mono)", color: "#38BDF8", fontWeight: "600" }}>
+                        <span style={{ fontFamily: "var(--font-mono)", color: "var(--accent-relay)", fontWeight: "600" }}>
                           ● {activeThemeLayer}
                         </span>
                         <span style={{ color: "var(--text-muted)", fontSize: "10px" }}>
@@ -1436,7 +1828,8 @@ button.settings-btn,
                       <Editor
                         height="320px"
                         language="css"
-                        theme={theme === "light" ? "zeno-light-theme" : "zeno-dark-theme"}
+                        theme={getZenoMonacoTheme(theme)}
+                        beforeMount={registerZenoMonacoThemes}
                         value={themeLayers[activeThemeLayer] || ""}
                         onChange={(val) => {
                           setThemeLayers((prev) => ({
@@ -1445,11 +1838,13 @@ button.settings-btn,
                           }));
                         }}
                         options={{
-                          minimap: { enabled: false },
-                          fontSize: 12.5,
-                          fontFamily: "var(--font-mono)",
+                          minimap: { enabled: editorSettings.minimap },
+                          fontSize: editorSettings.fontSize,
+                          tabSize: editorSettings.tabSize,
+                          fontFamily: editorSettings.fontFamily,
+                          fontLigatures: editorSettings.fontLigatures,
+                          wordWrap: editorSettings.wordWrap,
                           automaticLayout: true,
-                          tabSize: 2,
                           scrollBeyondLastLine: false
                         }}
                       />

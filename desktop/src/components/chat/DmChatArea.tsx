@@ -831,12 +831,14 @@ export const DmChatArea: React.FC<DmChatAreaProps> = ({
               onChange={(e) => {
                 const val = e.target.value;
                 setInputText(val);
-                // Auto-grow textarea
-                e.target.style.height = "auto";
-                e.target.style.height = `${Math.min(e.target.scrollHeight, 220)}px`;
+                if (!CSS.supports?.("field-sizing", "content")) {
+                  e.target.style.height = "auto";
+                  e.target.style.height = `${Math.min(e.target.scrollHeight, 220)}px`;
+                }
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   e.preventDefault();
                   handleSend(e);
                 }

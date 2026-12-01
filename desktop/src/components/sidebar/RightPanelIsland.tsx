@@ -1,7 +1,15 @@
-import React, { useState, useEffect } from "react";
-import Editor, { Monaco } from "@monaco-editor/react";
+import React, { useState, useEffect, useRef } from "react";
+import Editor, { DiffEditor, Monaco } from "@monaco-editor/react";
 import { Icon } from "@iconify/react";
 import { Profile, Server, DmConversation, DirectMessage } from "../../types";
+import {
+  registerZenoMonacoThemes,
+  getZenoMonacoTheme,
+  PATCHER_LANGUAGES,
+  detectLanguageFromFilename,
+  ZenoEditorSettings,
+  DEFAULT_EDITOR_SETTINGS
+} from "../../utils/monacoThemes";
 
 export interface PatchedSnippetData {
   code: string;
@@ -38,6 +46,8 @@ interface RightPanelIslandProps {
   activeDmPeer?: DmConversation;
   dmMessages?: DirectMessage[];
   onOpenInIde?: (code: string, language: string, title?: string) => void;
+  editorSettings?: ZenoEditorSettings;
+  showToast?: (msg: string) => void;
 }
 
 export const RightPanelIsland: React.FC<RightPanelIslandProps> = ({
@@ -58,75 +68,83 @@ export const RightPanelIsland: React.FC<RightPanelIslandProps> = ({
   isDmMode = false,
   activeDmPeer,
   dmMessages = [],
-  onOpenInIde
+  onOpenInIde,
+  editorSettings = DEFAULT_EDITOR_SETTINGS,
+  showToast
 }) => {
   const [activeTab, setActiveTab] = useState<"members" | "patcher">("members");
   const [editorCode, setEditorCode] = useState<string>("");
+  const [originalCode, setOriginalCode] = useState<string>("");
   const [editorLanguage, setEditorLanguage] = useState<string>("rust");
   const [editorFilename, setEditorFilename] = useState<string>("snippet.rs");
+  const [isDiffMode, setIsDiffMode] = useState<boolean>(false);
+  const [localWordWrap, setLocalWordWrap] = useState<"on" | "off">(editorSettings.wordWrap);
+  const [copiedFeedback, setCopiedFeedback] = useState<boolean>(false);
+
+  const editorInstanceRef = useRef<any>(null);
+  const diffEditorInstanceRef = useRef<any>(null);
+
+  useEffect(() => {
+    setLocalWordWrap(editorSettings.wordWrap);
+  }, [editorSettings.wordWrap]);
 
   // Automatically switch to patcher tab when a snippet is loaded
   useEffect(() => {
     if (activeSnippet) {
       setEditorCode(activeSnippet.code);
+      setOriginalCode(activeSnippet.code);
       setEditorLanguage(activeSnippet.language || "rust");
       setEditorFilename(activeSnippet.filename || "snippet.rs");
+      setIsDiffMode(false);
       setActiveTab("patcher");
     }
   }, [activeSnippet]);
 
   if (activeServerId === "home" && !isDmMode) return null;
 
-  // Custom Monaco Editor Theme Registration
   const handleEditorWillMount = (monaco: Monaco) => {
-    // 1. Dark Theme: Carbon & Oxide
-    monaco.editor.defineTheme("zeno-carbon-oxide", {
-      base: "vs-dark",
-      inherit: true,
-      rules: [
-        { token: "comment", foreground: "71717A", fontStyle: "italic" },
-        { token: "keyword", foreground: "F97316", fontStyle: "bold" },
-        { token: "string", foreground: "10B981" },
-        { token: "number", foreground: "38BDF8" },
-        { token: "type", foreground: "38BDF8" },
-        { token: "function", foreground: "FB923C" },
-        { token: "variable", foreground: "F4F4F6" }
-      ],
-      colors: {
-        "editor.background": "#121217",
-        "editor.foreground": "#F4F4F6",
-        "editorLineNumber.foreground": "#3F3F46",
-        "editorLineNumber.activeForeground": "#F97316",
-        "editorCursor.foreground": "#F97316",
-        "editor.selectionBackground": "#262633",
-        "editor.lineHighlightBackground": "#17171E"
-      }
-    });
-
-    // 2. Light Theme: Warm Parchment
-    monaco.editor.defineTheme("zeno-warm-parchment", {
-      base: "vs",
-      inherit: true,
-      rules: [
-        { token: "comment", foreground: "78716C", fontStyle: "italic" },
-        { token: "keyword", foreground: "EA580C", fontStyle: "bold" },
-        { token: "string", foreground: "059669" },
-        { token: "number", foreground: "0284C7" },
-        { token: "type", foreground: "0284C7" },
-        { token: "function", foreground: "EA580C" },
-        { token: "variable", foreground: "18181B" }
-      ],
-      colors: {
-        "editor.background": "#F5F1E8",
-        "editor.foreground": "#18181B",
-        "editorLineNumber.foreground": "#A8A29E",
-        "editorLineNumber.activeForeground": "#EA580C",
-        "editorCursor.foreground": "#EA580C",
-        "editor.selectionBackground": "#E4DECF",
-        "editor.lineHighlightBackground": "#ECE6DA"
-      }
-    });
+    registerZenoMonacoThemes(monaco);
   };
+
+  const handleFilenameChange = (nextName: string) => {
+    setEditorFilename(nextName);
+    const detected = detectLanguageFromFilename(nextName);
+    if (detected) {
+      setEditorLanguage(detected);
+    }
+  };
+
+  const handleCopyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(editorCode);
+      setCopiedFeedback(true);
+      showToast?.("Code aus In-Chat-Editor kopiert!");
+      setTimeout(() => setCopiedFeedback(false), 1600);
+    } catch {
+      showToast?.("Kopieren fehlgeschlagen");
+    }
+  };
+
+  const handleFormatCode = () => {
+    const targetEditor = isDiffMode
+      ? diffEditorInstanceRef.current?.getModifiedEditor?.()
+      : editorInstanceRef.current;
+    const formatAction = targetEditor?.getAction?.("editor.action.formatDocument");
+    if (formatAction) {
+      formatAction.run();
+      showToast?.("Code formatiert ✨");
+    } else {
+      showToast?.("Kein Formatter für diese Sprache verfügbar");
+    }
+  };
+
+  const handleOpenFullscreenIde = () => {
+    if (onOpenInIde) {
+      onOpenInIde(editorCode, editorLanguage, editorFilename);
+    }
+  };
+
+  const hasChanges = editorCode !== originalCode;
 
   const handleSendPatched = () => {
     onSendPatchedSnippet(editorCode, editorLanguage, editorFilename);
@@ -157,7 +175,10 @@ export const RightPanelIsland: React.FC<RightPanelIslandProps> = ({
     : "SHA256:00:00:00:00";
 
   return (
-    <aside className={`right-panel-island ${!isOpen ? "collapsed" : ""}`} aria-label="Rechtes Arbeitsbereich-Panel">
+    <aside
+      className={`right-panel-island ${!isOpen ? "collapsed" : ""} ${activeTab === "patcher" ? "patcher-mode" : ""} ${activeTab === "patcher" && isDiffMode ? "patcher-diff-active" : ""}`}
+      aria-label="Rechtes Arbeitsbereich-Panel"
+    >
       {/* Island Header with Switchable Tabs */}
       <header className="right-island-header">
         <nav className="right-island-tabs" role="tablist">
@@ -436,54 +457,181 @@ export const RightPanelIsland: React.FC<RightPanelIslandProps> = ({
              MONACO IN-CHAT-IDE & SNIPPET PATCHER
              ══════════════════════════════════════════════════════════════ */
           <div className="patcher-content-container">
-            {/* Snippet Header Meta */}
+            {/* Snippet Header Meta: Editable Filename + Language Dropdown + Quick Actions */}
             <div className="patcher-meta-header">
-              <div className="patcher-file-tag">
-                <Icon icon="mage:file" className="file-icon" />
-                <span className="file-name">{editorFilename}</span>
-                <span className="file-lang-pill">{editorLanguage}</span>
+              <div className="patcher-header-top-row">
+                <div className="patcher-file-tag">
+                  <Icon icon="mage:file" className="file-icon" style={{ flexShrink: 0, color: "var(--accent-color)" }} />
+                  <input
+                    type="text"
+                    className="patcher-filename-input"
+                    value={editorFilename}
+                    onChange={(e) => handleFilenameChange(e.target.value)}
+                    placeholder="snippet.rs"
+                    aria-label="Dateiname"
+                    title="Dateiname bearbeiten (erkennt Sprache automatisch anhand der Endung)"
+                  />
+                </div>
+
+                <select
+                  className="patcher-lang-select"
+                  value={editorLanguage}
+                  onChange={(e) => setEditorLanguage(e.target.value)}
+                  aria-label="Programmiersprache"
+                  title="Syntax-Sprache auswählen"
+                >
+                  {PATCHER_LANGUAGES.map((lang) => (
+                    <option key={lang.id} value={lang.id}>
+                      {lang.label}
+                    </option>
+                  ))}
+                  {!PATCHER_LANGUAGES.some((l) => l.id === editorLanguage) && (
+                    <option value={editorLanguage}>{editorLanguage}</option>
+                  )}
+                </select>
+
+                <button
+                  type="button"
+                  className="patcher-close-snippet-btn"
+                  style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", display: "flex", alignItems: "center", padding: "2px" }}
+                  onClick={() => {
+                    onCloseSnippetPatcher();
+                    setIsDiffMode(false);
+                    setActiveTab("members");
+                  }}
+                  title="Snippet schließen & zu Mitgliedern zurückkehren"
+                >
+                  <Icon icon="mage:multiply" />
+                </button>
               </div>
 
-              {activeSnippet?.senderName && (
-                <div className="patcher-sender-meta">
-                  <span>Autor: <strong>{activeSnippet.senderName}</strong></span>
-                </div>
-              )}
+              <div className="patcher-toolbar-row">
+                <div className="patcher-quick-actions">
+                  <button
+                    type="button"
+                    className={`patcher-tool-btn ${isDiffMode ? "active" : ""}`}
+                    onClick={() => setIsDiffMode((prev) => !prev)}
+                    title="Zwischen Code-Editor und Vorher/Nachher-Diff umschalten"
+                  >
+                    <Icon icon="lucide:git-compare" />
+                    <span>{isDiffMode ? "Diff aktiv" : "Diff"}</span>
+                  </button>
 
-              <button
-                type="button"
-                className="patcher-close-snippet-btn"
-                style={{ background: "none", border: "none", color: "var(--text-muted)", cursor: "pointer", display: "flex", alignItems: "center", padding: "2px" }}
-                onClick={() => {
-                  onCloseSnippetPatcher();
-                  setActiveTab("members");
-                }}
-                title="Snippet schließen & zu Mitgliedern zurückkehren"
-              >
-                <Icon icon="mage:multiply" />
-              </button>
+                  <button
+                    type="button"
+                    className="patcher-tool-btn"
+                    onClick={handleCopyCode}
+                    title="Code in Zwischenablage kopieren"
+                  >
+                    <Icon icon={copiedFeedback ? "lucide:check" : "mage:copy"} />
+                    <span>{copiedFeedback ? "Kopiert" : "Copy"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`patcher-tool-btn ${localWordWrap === "on" ? "active" : ""}`}
+                    onClick={() => setLocalWordWrap((prev) => (prev === "on" ? "off" : "on"))}
+                    title="Zeilenumbruch (Word-Wrap) umschalten"
+                  >
+                    <Icon icon="lucide:wrap-text" />
+                    <span>Wrap</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="patcher-tool-btn"
+                    onClick={handleFormatCode}
+                    title="Dokument formatieren"
+                  >
+                    <Icon icon="lucide:sparkles" />
+                    <span>Format</span>
+                  </button>
+
+                  {onOpenInIde && (
+                    <button
+                      type="button"
+                      className="patcher-tool-btn"
+                      onClick={handleOpenFullscreenIde}
+                      title="In Vollbild-IDE öffnen"
+                    >
+                      <Icon icon="lucide:maximize-2" />
+                      <span>Vollbild-IDE</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="patcher-sender-meta">
+                  {activeSnippet?.senderName && (
+                    <span>Autor: <strong>{activeSnippet.senderName}</strong></span>
+                  )}
+                  {hasChanges && (
+                    <span className="patcher-diff-pill" title="Änderungen gegenüber dem Original vorhanden">
+                      Geändert
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
 
-            {/* Embedded Monaco Editor */}
+            {/* Embedded Monaco Editor or DiffEditor */}
             <div className="patcher-editor-frame">
-              <Editor
-                height="100%"
-                language={editorLanguage}
-                value={editorCode}
-                theme={theme === "dark" ? "zeno-carbon-oxide" : "zeno-warm-parchment"}
-                beforeMount={handleEditorWillMount}
-                onChange={(val) => setEditorCode(val || "")}
-                options={{
-                  minimap: { enabled: false },
-                  scrollBeyondLastLine: false,
-                  fontSize: 13,
-                  fontFamily: "var(--font-mono)",
-                  lineNumbers: "on",
-                  roundedSelection: true,
-                  automaticLayout: true,
-                  padding: { top: 8, bottom: 8 }
-                }}
-              />
+              {isDiffMode ? (
+                <DiffEditor
+                  height="100%"
+                  language={editorLanguage}
+                  original={originalCode}
+                  modified={editorCode}
+                  theme={getZenoMonacoTheme(theme)}
+                  beforeMount={handleEditorWillMount}
+                  onMount={(diffEditor) => {
+                    diffEditorInstanceRef.current = diffEditor;
+                    const modifiedEditor = diffEditor.getModifiedEditor();
+                    modifiedEditor.getModel()?.updateOptions({ tabSize: editorSettings.tabSize });
+                    modifiedEditor.onDidChangeModelContent(() => {
+                      setEditorCode(modifiedEditor.getValue());
+                    });
+                  }}
+                  options={{
+                    renderSideBySide: false,
+                    readOnly: false,
+                    originalEditable: false,
+                    minimap: { enabled: editorSettings.minimap },
+                    scrollBeyondLastLine: false,
+                    fontSize: editorSettings.fontSize,
+                    fontFamily: editorSettings.fontFamily,
+                    fontLigatures: editorSettings.fontLigatures,
+                    wordWrap: localWordWrap,
+                    lineNumbers: "on",
+                    automaticLayout: true,
+                    padding: { top: 8, bottom: 8 }
+                  }}
+                />
+              ) : (
+                <Editor
+                  height="100%"
+                  language={editorLanguage}
+                  value={editorCode}
+                  theme={getZenoMonacoTheme(theme)}
+                  beforeMount={handleEditorWillMount}
+                  onMount={(editor) => {
+                    editorInstanceRef.current = editor;
+                  }}
+                  onChange={(val) => setEditorCode(val || "")}
+                  options={{
+                    minimap: { enabled: editorSettings.minimap },
+                    scrollBeyondLastLine: false,
+                    fontSize: editorSettings.fontSize,
+                    tabSize: editorSettings.tabSize,
+                    fontFamily: editorSettings.fontFamily,
+                    fontLigatures: editorSettings.fontLigatures,
+                    wordWrap: localWordWrap,
+                    lineNumbers: "on",
+                    roundedSelection: true,
+                    automaticLayout: true,
+                    padding: { top: 8, bottom: 8 }
+                  }}
+                />
+              )}
             </div>
 
             {/* Action Bar: Send Patched Snippet back to chat */}
@@ -492,8 +640,11 @@ export const RightPanelIsland: React.FC<RightPanelIslandProps> = ({
                 type="button" 
                 className="patcher-revert-btn"
                 onClick={() => {
-                  if (activeSnippet) setEditorCode(activeSnippet.code);
+                  setEditorCode(originalCode);
+                  showToast?.("Auf Original-Code zurückgesetzt ↺");
                 }}
+                disabled={!hasChanges}
+                style={{ opacity: hasChanges ? 1 : 0.55 }}
                 title="Auf Original-Code zurücksetzen"
               >
                 <Icon icon="mage:reload" />

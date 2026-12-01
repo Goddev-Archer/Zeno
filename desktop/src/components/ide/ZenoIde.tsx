@@ -4,6 +4,12 @@ import Editor from "@monaco-editor/react";
 import { IdeFile, SystemCompilersStatus, IdeWorkspaceGitStatus, IdeGitFileChange } from "../../types";
 import { getSystemCompilers } from "../../services/ideBackendService";
 import { GfmChatRenderer } from "../chat/GfmChatRenderer";
+import {
+  registerZenoMonacoThemes,
+  getZenoMonacoTheme,
+  ZenoEditorSettings,
+  DEFAULT_EDITOR_SETTINGS
+} from "../../utils/monacoThemes";
 
 export interface ZenoIdeProps {
   ideSidebarTab: "explorer" | "git" | "compilers";
@@ -15,6 +21,7 @@ export interface ZenoIdeProps {
   isIdeConsoleExpanded: boolean;
   ideConsoleOutput: string;
   theme: "dark" | "light";
+  editorSettings?: ZenoEditorSettings;
   activeIdeFile: IdeFile | undefined;
   ideWorkspacePath: string | null;
   recentWorkspaces: string[];
@@ -59,6 +66,7 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
   isIdeConsoleExpanded,
   ideConsoleOutput,
   theme,
+  editorSettings = DEFAULT_EDITOR_SETTINGS,
   activeIdeFile,
   ideWorkspacePath,
   recentWorkspaces,
@@ -302,51 +310,7 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
   }, []);
 
   const handleEditorBeforeMount = (monaco: any) => {
-    monaco.editor.defineTheme("zeno-ide-dark", {
-      base: "vs-dark",
-      inherit: true,
-      rules: [
-        { token: "comment", foreground: "6C707E", fontStyle: "italic" },
-        { token: "keyword", foreground: "CF8E6D", fontStyle: "bold" },
-        { token: "string", foreground: "6A8759" },
-        { token: "number", foreground: "2AACB8" },
-        { token: "type", foreground: "56A8F5" },
-        { token: "function", foreground: "57B6C2" },
-        { token: "variable", foreground: "BCBEC4" }
-      ],
-      colors: {
-        "editor.background": "#15161A",
-        "editor.foreground": "#BCBEC4",
-        "editorGutter.background": "#15161A",
-        "editor.lineHighlightBackground": "#1E2026",
-        "editor.lineHighlightBorder": "#282A30",
-        "editorCursor.foreground": "#3574F0",
-        "editorLineNumber.foreground": "#4E5157",
-        "editorLineNumber.activeForeground": "#BCBEC4",
-        "editor.selectionBackground": "#214283"
-      }
-    });
-
-    monaco.editor.defineTheme("zeno-ide-light", {
-      base: "vs",
-      inherit: true,
-      rules: [
-        { token: "comment", foreground: "8C9099", fontStyle: "italic" },
-        { token: "keyword", foreground: "0033B3", fontStyle: "bold" },
-        { token: "string", foreground: "067D17" },
-        { token: "number", foreground: "1750EB" },
-        { token: "function", foreground: "00627A" }
-      ],
-      colors: {
-        "editor.background": "#FFFFFF",
-        "editor.foreground": "#1E1F22",
-        "editorGutter.background": "#FFFFFF",
-        "editor.lineHighlightBackground": "#F0F2F5",
-        "editorCursor.foreground": "#0066CC",
-        "editorLineNumber.foreground": "#ADADAD",
-        "editorLineNumber.activeForeground": "#1E1F22"
-      }
-    });
+    registerZenoMonacoThemes(monaco);
   };
 
   const getFileIcon = (fileName: string) => {
@@ -1185,16 +1149,18 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
                     <Editor
                       height="100%"
                       language="markdown"
-                      theme={theme === "light" ? "zeno-ide-light" : "zeno-ide-dark"}
+                      theme={getZenoMonacoTheme(theme)}
                       beforeMount={handleEditorBeforeMount}
                       value={activeIdeFile.code}
                       onChange={handleIdeCodeChange}
                       onMount={(_, monaco) => setupZenoIntelliSense(monaco)}
                       options={{
                         minimap: { enabled: false },
-                        fontSize: 13,
-                        fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
-                        fontLigatures: true,
+                        fontSize: editorSettings.fontSize,
+                        tabSize: editorSettings.tabSize,
+                        fontFamily: editorSettings.fontFamily,
+                        fontLigatures: editorSettings.fontLigatures,
+                        wordWrap: editorSettings.wordWrap,
                         automaticLayout: true,
                         renderLineHighlight: "all",
                         cursorBlinking: "smooth",
@@ -1222,16 +1188,18 @@ export const ZenoIde: React.FC<ZenoIdeProps> = ({
                 <Editor
                   height="100%"
                   language={activeIdeFile.language}
-                  theme={theme === "light" ? "zeno-ide-light" : "zeno-ide-dark"}
+                  theme={getZenoMonacoTheme(theme)}
                   beforeMount={handleEditorBeforeMount}
                   value={activeIdeFile.code}
                   onChange={handleIdeCodeChange}
                   onMount={(_, monaco) => setupZenoIntelliSense(monaco)}
                   options={{
-                    minimap: { enabled: true, scale: 0.75 },
-                    fontSize: 13,
-                    fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
-                    fontLigatures: true,
+                    minimap: { enabled: editorSettings.minimap, scale: 0.75 },
+                    fontSize: editorSettings.fontSize,
+                    tabSize: editorSettings.tabSize,
+                    fontFamily: editorSettings.fontFamily,
+                    fontLigatures: editorSettings.fontLigatures,
+                    wordWrap: editorSettings.wordWrap,
                     automaticLayout: true,
                     renderLineHighlight: "all",
                     cursorBlinking: "smooth",
